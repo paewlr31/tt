@@ -1,0 +1,1 @@
+pip install moviepy librosa fastapi uvicorn python-multipart

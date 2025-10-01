@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Generator TikToków Motywacyjnych</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            text-align: center;
+            padding: 20px;
+        }
+        h1 {
+            color: #333;
+        }
+        form {
+            margin: 20px 0;
+        }
+        video {
+            margin-top: 20px;
+            max-width: 300px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Twój TikTok motywacyjny</h1>
+    <form id="uploadForm" enctype="multipart/form-data" method="post" action="/generate">
+        <label>Wybierz zdjęcia:</label><br>
+        <input type="file" name="images" multiple accept="image/*" required><br><br>
+        <label>Wybierz muzykę:</label><br>
+        <input type="file" name="music" accept="audio/*" required><br><br>
+        <button type="submit">Generuj TikToka</button>
+    </form>
+
+    <video id="preview" controls style="display:none;"></video>
+
+    <script>
+        const form = document.getElementById('uploadForm');
+        const preview = document.getElementById('preview');
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const data = new FormData(form);
+
+            try {
+                const response = await fetch('/generate', {
+                    method: 'POST',
+                    body: data
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    alert('Error: ' + error.error);
+                    return;
+                }
+
+                const blob = await response.blob();
+                preview.src = URL.createObjectURL(blob);
+                preview.style.display = 'block';
+            } catch (error) {
+                alert('Error: ' + error.message);
+            }
+        });
+    </script>
+</body>
+</html>
