@@ -1,6 +1,7 @@
 import os
 import re
 import ffmpeg
+from datetime import datetime
 from flask import Flask, render_template, request, jsonify, send_from_directory
 
 app = Flask(__name__)
@@ -13,15 +14,23 @@ os.makedirs(VIDEO_FOLDER, exist_ok=True)
 os.makedirs(THUMBNAIL_FOLDER, exist_ok=True)
 
 def sanitize_filename(filename):
-    """Normalizuje nazwę pliku, usuwając spacje i znaki specjalne."""
+    """Normalizuje nazwę pliku i dodaje unikalny znacznik, jeśli plik istnieje."""
     name, ext = os.path.splitext(filename)
     safe_name = re.sub(r'[^a-zA-Z0-9]', '_', name).strip('_')
+    base_name = safe_name
+    counter = 1
+    folder = VIDEO_FOLDER if ext.lower() in ['.mp4', '.avi', '.webm', '.mov'] else UPLOAD_FOLDER
+    save_path = os.path.join(folder, safe_name + ext.lower())
+    while os.path.exists(save_path):
+        safe_name = f"{base_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{counter}"
+        save_path = os.path.join(folder, safe_name + ext.lower())
+        counter += 1
     return safe_name + ext.lower()
 
 def generate_thumbnail(video_path, thumbnail_path):
     """Generuje miniaturkę dla pliku wideo przy użyciu FFmpeg."""
     try:
-        stream = ffmpeg.input(video_path, ss=0)  # Pierwsza klatka
+        stream = ffmpeg.input(video_path, ss=0)
         stream = ffmpeg.output(stream, thumbnail_path, vframes=1, format='image2', loglevel='error')
         ffmpeg.run(stream)
         print(f"Wygenerowano miniaturkę: {thumbnail_path}")
@@ -52,9 +61,9 @@ def upload():
     try:
         file.save(save_path)
         print(f"Zapisano plik audio: {save_path}")
-        return jsonify({"path": f"/music/{safe_filename}"})
+        return jsonify({"path": f"/music/{safe_filename}", "original_name": file.filename})
     except Exception as e:
-        print(f"Błąd zapisu pliku audio: {str(e)}")
+        print(f"Błąd zapisu pliku audio {file.filename}: {str(e)}")
         return jsonify({"error": f"Błąd zapisu pliku: {str(e)}"}), 500
 
 @app.route("/upload_video", methods=["POST"])
@@ -75,33 +84,47 @@ def upload_video():
         file.save(save_path)
         print(f"Zapisano plik wideo: {save_path}")
         thumbnail_success = generate_thumbnail(save_path, thumbnail_path)
-        thumbnail_url = f"/static/thumbnails/{thumbnail_filename}" if thumbnail_success and os.path.exists(thumbnail_path) else None
+        thumbnail_url = f"/static/thumbnails/{thumbnail_filename}" if thumbnail_success and os.path.exists(thumbnail_path) else "/static/placeholder.jpg"
         print(f"Thumbnail URL: {thumbnail_url} dla pliku {safe_filename}")
-        return jsonify({"path": f"/videos/{safe_filename}", "thumbnail": thumbnail_url})
+        return jsonify({"path": f"/videos/{safe_filename}", "thumbnail": thumbnail_url, "original_name": file.filename})
     except Exception as e:
-        print(f"Błąd zapisu pliku wideo: {str(e)}")
+        print(f"Błąd zapisu pliku wideo {file.filename}: {str(e)}")
         return jsonify({"error": f"Błąd zapisu pliku: {str(e)}"}), 500
 
 @app.route("/remove_thumbnail", methods=["POST"])
 def remove_thumbnail():
     data = request.get_json()
     if not data or "filename" not in data:
-        return jsonify({"error": "Brak nazwy pliku"}), 400
+        return jsonify({"error": "Brak nazwy pliku miniaturki"}), 400
     
     filename = data["filename"]
+    video_filename = data.get("video_filename")
     thumbnail_path = os.path.join(THUMBNAIL_FOLDER, filename)
+    failed_files = []
+
+    if video_filename:
+        video_path = os.path.join(VIDEO_FOLDER, video_filename)
+        if os.path.exists(video_path):
+            try:
+                os.unlink(video_path)
+                print(f"Usunięto plik wideo: {video_path}")
+            except Exception as e:
+                print(f"Nie można usunąć pliku wideo {video_path}: {str(e)}")
+                failed_files.append(video_path)
     
-    if not os.path.exists(thumbnail_path):
-        print(f"Minaturka {thumbnail_path} nie istnieje")
-        return jsonify({"message": "Minaturka już nie istnieje"}), 200
+    if os.path.exists(thumbnail_path):
+        try:
+            os.unlink(thumbnail_path)
+            print(f"Usunięto miniaturkę: {thumbnail_path}")
+        except Exception as e:
+            print(f"Nie można usunąć miniaturki {thumbnail_path}: {str(e)}")
+            failed_files.append(thumbnail_path)
     
-    try:
-        os.unlink(thumbnail_path)
-        print(f"Usunięto miniaturkę: {thumbnail_path}")
-        return jsonify({"message": f"Usunięto miniaturkę: {filename}"})
-    except Exception as e:
-        print(f"Błąd usuwania miniaturki {thumbnail_path}: {str(e)}")
-        return jsonify({"error": f"Błąd usuwania miniaturki: {str(e)}"}), 500
+    if failed_files:
+        return jsonify({"error": "Nie udało się usunąć niektórych plików", "failed_files": failed_files}), 500
+    if not os.path.exists(thumbnail_path) and (not video_filename or not os.path.exists(video_path)):
+        return jsonify({"message": f"Usunięto pliki: {filename}" + (f" i {video_filename}" if video_filename else "")}), 200
+    return jsonify({"message": "Nie znaleziono niektórych plików do usunięcia"}), 200
 
 @app.route("/playlist")
 def playlist():

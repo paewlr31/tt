@@ -4,6 +4,7 @@ import re
 import math
 import os
 
+#zmieniac fimiki w petli
 def get_video_info(input_path):
     """Pobiera informacje o wideo"""
     try:
