@@ -266,10 +266,7 @@ function renderTikTokVideos() {
         videoItem.draggable = true;
         videoItem.dataset.index = index;
         videoItem.innerHTML = `
-            <video width="150" muted>
-                <source src="${video.src}" type="${video.mimeType}">
-                <img src="/static/placeholder.jpg" alt="Placeholder">
-            </video>
+            <img src="${video.thumbnail || '/static/placeholder.jpg'}" alt="Thumbnail" width="150">
             <p>${video.title}</p>
             <button class="remove-btn" onclick="removeTikTokVideo(${index})">Usuń</button>
         `;
@@ -389,7 +386,6 @@ fileInput.onchange = async (e) => {
         alert("Błąd sieci podczas wysyłania pliku: " + error.message);
     }
 };
-
 videoInput.onchange = async (e) => {
     const files = Array.from(e.target.files);
     if (!files.length) return;
@@ -413,12 +409,17 @@ videoInput.onchange = async (e) => {
             });
             if (response.ok) {
                 const data = await response.json();
-                console.log("Dodano wideo, ścieżka:", data.path);
+                console.log("Dodano wideo:", {
+                    path: data.path,
+                    thumbnail: data.thumbnail || "Brak miniaturki",
+                    file: file.name
+                });
                 tiktokVideos.push({
                     id: Date.now() + Math.random(),
                     title: file.name.replace(/\.[^/.]+$/, ""),
                     src: data.path,
-                    mimeType: file.type
+                    mimeType: file.type,
+                    thumbnail: data.thumbnail || "/static/placeholder.jpg"
                 });
                 videoFiles.push(data.path);
                 addedVideos++;

@@ -1,19 +1,37 @@
 import os
 import re
+import ffmpeg
 from flask import Flask, render_template, request, jsonify, send_from_directory
 
 app = Flask(__name__)
 
 UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), "music")
 VIDEO_FOLDER = os.path.join(os.path.dirname(__file__), "videos")
+THUMBNAIL_FOLDER = os.path.join(os.path.dirname(__file__), "static/thumbnails")
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(VIDEO_FOLDER, exist_ok=True)
+os.makedirs(THUMBNAIL_FOLDER, exist_ok=True)
 
 def sanitize_filename(filename):
     """Normalizuje nazwę pliku, usuwając spacje i znaki specjalne."""
     name, ext = os.path.splitext(filename)
     safe_name = re.sub(r'[^a-zA-Z0-9]', '_', name).strip('_')
     return safe_name + ext.lower()
+
+def generate_thumbnail(video_path, thumbnail_path):
+    """Generuje miniaturkę dla pliku wideo przy użyciu FFmpeg."""
+    try:
+        stream = ffmpeg.input(video_path, ss=0)  # Pierwsza klatka
+        stream = ffmpeg.output(stream, thumbnail_path, vframes=1, format='image2', loglevel='error')
+        ffmpeg.run(stream)
+        print(f"Wygenerowano miniaturkę: {thumbnail_path}")
+        return True
+    except ffmpeg.Error as e:
+        print(f"Błąd FFmpeg przy generowaniu miniaturki dla {video_path}: {e.stderr.decode()}")
+        return False
+    except Exception as e:
+        print(f"Inny błąd przy generowaniu miniaturki dla {video_path}: {str(e)}")
+        return False
 
 @app.route("/")
 def index():
@@ -51,10 +69,14 @@ def upload_video():
     
     safe_filename = sanitize_filename(file.filename)
     save_path = os.path.join(VIDEO_FOLDER, safe_filename)
+    thumbnail_filename = f"{safe_filename}.jpg"
+    thumbnail_path = os.path.join(THUMBNAIL_FOLDER, thumbnail_filename)
     try:
         file.save(save_path)
         print(f"Zapisano plik wideo: {save_path}")
-        return jsonify({"path": f"/videos/{safe_filename}"})
+        thumbnail_success = generate_thumbnail(save_path, thumbnail_path)
+        thumbnail_url = f"/static/thumbnails/{thumbnail_filename}" if thumbnail_success and os.path.exists(thumbnail_path) else None
+        return jsonify({"path": f"/videos/{safe_filename}", "thumbnail": thumbnail_url})
     except Exception as e:
         print(f"Błąd zapisu pliku wideo: {str(e)}")
         return jsonify({"error": f"Błąd zapisu pliku: {str(e)}"}), 500
@@ -97,6 +119,15 @@ def serve_video(filename):
         print(f"Błąd serwowania pliku wideo {filename}: {str(e)}")
         return jsonify({"error": f"Nie znaleziono pliku: {filename}"}), 404
 
+@app.route("/static/thumbnails/<path:filename>")
+def serve_thumbnail(filename):
+    try:
+        print(f"Żądanie miniaturki: {filename}")
+        return send_from_directory(THUMBNAIL_FOLDER, filename)
+    except Exception as e:
+        print(f"Błąd serwowania miniaturki {filename}: {str(e)}")
+        return jsonify({"error": f"Nie znaleziono miniaturki: {filename}"}), 404
+
 @app.route("/clear", methods=["POST"])
 def clear():
     try:
@@ -110,7 +141,12 @@ def clear():
             if os.path.isfile(file_path):
                 os.unlink(file_path)
                 print(f"Usunięto plik wideo: {file_path}")
-        return jsonify({"message": "Foldery music i videos wyczyszczone!"})
+        for file in os.listdir(THUMBNAIL_FOLDER):
+            file_path = os.path.join(THUMBNAIL_FOLDER, file)
+            if os.path.isfile(file_path):
+                os.unlink(file_path)
+                print(f"Usunięto miniaturkę: {file_path}")
+        return jsonify({"message": "Foldery music, videos i thumbnails wyczyszczone!"})
     except Exception as e:
         print(f"Błąd podczas czyszczenia: {str(e)}")
         return jsonify({"error": f"Błąd podczas czyszczenia: {str(e)}"}), 500
