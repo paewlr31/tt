@@ -1,65 +1,496 @@
 <!DOCTYPE html>
-<html>
+<html lang="pl">
 <head>
-    <meta charset="UTF-8">
-    <title>Generator TikToków Motywacyjnych</title>
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            text-align: center;
-            padding: 20px;
-        }
-        h1 {
-            color: #333;
-        }
-        form {
-            margin: 20px 0;
-        }
-        video {
-            margin-top: 20px;
-            max-width: 300px;
-        }
-    </style>
+<meta charset="UTF-8">
+<title>Odtwarzacz Muzyki i Wideo</title>
+<style>
+    body { font-family: Arial, sans-serif; max-width: 1000px; margin: 0 auto; padding: 20px; background: #f4f4f4; }
+    h1 { text-align: center; }
+    .player-container, .add-media-section, .tiktok-box, .playlist-section {
+        background: white; border-radius: 10px; padding: 20px; margin: 20px 0;
+        box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+    }
+    .player-controls button, .add-music-btn, .add-video-btn, .tiktok-btn, .remove-btn, .clear-server-btn {
+        border: none; border-radius: 5px; padding: 8px 12px; cursor: pointer; margin: 2px;
+    }
+    .add-music-btn, .add-video-btn { background: #9b59b6; color: white; }
+    .add-music-btn:hover, .add-video-btn:hover { background: #8e44ad; }
+    .tiktok-btn { background: #f39c12; color: white; }
+    .remove-btn, .clear-server-btn { background: #e74c3c; color: white; }
+    .tiktok-box { text-align: center; border: 2px dashed #f39c12; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 10px; border-bottom: 1px solid #ddd; }
+    th { background: #3498db; color: white; }
+    .play-btn { background: #2ecc71; color: white; }
+    .play-btn.playing { background: #e74c3c; }
+    .sort-controls { display: flex; justify-content: space-between; align-items: center; }
+    .sort-btn { padding: 6px 10px; margin: 0 2px; cursor: pointer; border: none; border-radius: 4px; }
+    .sort-btn.active { background: #3498db; color: white; }
+    .tiktok-videos { display: flex; flex-wrap: wrap; gap: 10px; }
+    .video-item { position: relative; width: 150px; text-align: center; }
+    .video-item video, .video-item img { width: 100%; height: auto; border-radius: 5px; }
+    .video-item .remove-btn { position: absolute; top: 5px; right: 5px; }
+    .video-item.dragging { opacity: 0.5; }
+</style>
 </head>
 <body>
-    <h1>Twój TikTok motywacyjny</h1>
-    <form id="uploadForm" enctype="multipart/form-data" method="post" action="/generate">
-        <label>Wybierz zdjęcia:</label><br>
-        <input type="file" name="images" multiple accept="image/*" required><br><br>
-        <label>Wybierz muzykę:</label><br>
-        <input type="file" name="music" accept="audio/*" required><br><br>
-        <button type="submit">Generuj TikToka</button>
-    </form>
+<h1>Odtwarzacz Muzyki i Wideo</h1>
 
-    <video id="preview" controls style="display:none;"></video>
+<!-- Dodaj muzykę i filmy -->
+<div class="add-media-section">
+    <input type="file" name="file" id="file-input" accept="audio/*" style="display:none;">
+    <input type="file" name="videos" id="video-input" accept="video/*" multiple style="display:none;">
+    <button class="add-music-btn" id="add-music-btn">Dodaj muzykę</button>
+    <button class="add-video-btn" id="add-video-btn">Dodaj filmy</button>
+    <button class="clear-server-btn" id="clear-server-btn">Wyczyść serwer</button>
+    <div id="file-info">Nie wybrano pliku</div>
+</div>
 
-    <script>
-        const form = document.getElementById('uploadForm');
-        const preview = document.getElementById('preview');
+<!-- TikTok box -->
+<div class="tiktok-box" id="tiktok-box" style="display: none;">
+    <h2>Dodane do TikToka</h2>
+    <h3>Muzyka</h3>
+    <p id="tiktok-track"></p>
+    <button class="remove-btn" id="remove-tiktok" style="display: none;">Usuń muzykę</button>
+    <h3>Filmy</h3>
+    <div class="tiktok-videos" id="tiktok-videos"></div>
+</div>
 
-        form.addEventListener('submit', async (e) => {
+<!-- Player -->
+<div class="player-container">
+    <div class="current-track" id="current-track">Wybierz utwór z listy</div>
+    <div class="player-controls">
+        <button id="prev-btn" disabled>◀◀</button>
+        <button id="play-pause-btn" disabled>▶</button>
+        <button id="next-btn" disabled>▶▶</button>
+    </div>
+    <div class="progress-container" id="progress-container" style="background:#eee;height:8px;cursor:pointer;">
+        <div class="progress-bar" id="progress-bar" style="background:#3498db;height:100%;width:0%;"></div>
+    </div>
+    <div class="time-display">
+        <span id="current-time">0:00</span> / <span id="duration">0:00</span>
+    </div>
+</div>
+
+<!-- Playlist główna -->
+<div class="playlist-section">
+    <div class="sort-controls">
+        <h2>Lista Utworów</h2>
+        <div>
+            <button class="sort-btn active" id="sort-by-added">Dodania</button>
+            <button class="sort-btn" id="sort-by-plays">Odtworzenia</button>
+        </div>
+    </div>
+    <table>
+        <thead><tr><th>Tytuł</th><th>Autor</th><th>Akcja</th></tr></thead>
+        <tbody id="playlist"></tbody>
+    </table>
+</div>
+
+<!-- Playlist "Dodane przeze mnie" -->
+<div class="playlist-section">
+    <h2>Dodane przeze mnie</h2>
+    <table>
+        <thead><tr><th>Tytuł</th><th>Autor</th><th>Akcja</th></tr></thead>
+        <tbody id="my-playlist"></tbody>
+    </table>
+</div>
+
+<script>
+let playlist = [
+    {id:1,title:"Let It Be",author:"The Beatles",src:"https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3",playCount:0,addedDate:new Date(2023,0,1),my:false},
+    {id:2,title:"Bohemian Rhapsody",author:"Queen",src:"https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3",playCount:0,addedDate:new Date(2023,0,2),my:false},
+    {id:3,title:"Hotel California",author:"Eagles",src:"https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3",playCount:0,addedDate:new Date(2023,0,3),my:false}
+];
+
+let tiktokVideos = [];
+let videoFiles = [];
+
+const audioPlayer = new Audio();
+let currentTrackId = null;
+let isPlaying = false;
+let sortBy = "added";
+let tiktokTrackId = null;
+
+const playlistElement = document.getElementById("playlist");
+const myPlaylistElement = document.getElementById("my-playlist");
+const playPauseBtn = document.getElementById("play-pause-btn");
+const prevBtn = document.getElementById("prev-btn");
+const nextBtn = document.getElementById("next-btn");
+const progressBar = document.getElementById("progress-bar");
+const progressContainer = document.getElementById("progress-container");
+const currentTimeDisplay = document.getElementById("current-time");
+const durationDisplay = document.getElementById("duration");
+const currentTrackDisplay = document.getElementById("current-track");
+const fileInput = document.getElementById("file-input");
+const videoInput = document.getElementById("video-input");
+const addMusicBtn = document.getElementById("add-music-btn");
+const addVideoBtn = document.getElementById("add-video-btn");
+const fileInfo = document.getElementById("file-info");
+const sortByAddedBtn = document.getElementById("sort-by-added");
+const sortByPlaysBtn = document.getElementById("sort-by-plays");
+const tiktokBox = document.getElementById("tiktok-box");
+const tiktokTrack = document.getElementById("tiktok-track");
+const removeTikTokBtn = document.getElementById("remove-tiktok");
+const clearServerBtn = document.getElementById("clear-server-btn");
+const tiktokVideosElement = document.getElementById("tiktok-videos");
+
+function renderPlaylists() {
+    playlistElement.innerHTML = "";
+    myPlaylistElement.innerHTML = "";
+    let sorted = [...playlist];
+    if (sortBy === "plays") sorted.sort((a, b) => b.playCount - a.playCount);
+    else sorted.sort((a, b) => b.addedDate - a.addedDate);
+
+    sorted.forEach(track => {
+        renderRow(track, playlistElement);
+        if (track.my) renderRow(track, myPlaylistElement);
+    });
+}
+
+function renderRow(track, container) {
+    const row = document.createElement("tr");
+    row.innerHTML = `<td>${track.title}</td><td>${track.author}</td>`;
+    const action = document.createElement("td");
+    const playBtn = document.createElement("button");
+    playBtn.textContent = (track.id === currentTrackId && isPlaying) ? "Stop" : "Start";
+    playBtn.className = "play-btn" + ((track.id === currentTrackId && isPlaying) ? " playing" : "");
+    playBtn.onclick = () => {
+        if (track.id === currentTrackId && isPlaying) {
+            audioPlayer.pause();
+            isPlaying = false;
+            playPauseBtn.textContent = "▶";
+        } else {
+            playTrack(track.id);
+        }
+        renderPlaylists();
+    };
+    const tikTokBtn = document.createElement("button");
+    tikTokBtn.textContent = "Dodaj do TikToka";
+    tikTokBtn.className = "tiktok-btn";
+    tikTokBtn.onclick = () => addToTikTok(track.id);
+    action.append(playBtn, " ", tikTokBtn, ` (${track.playCount}x)`);
+    row.appendChild(action);
+    container.appendChild(row);
+}
+
+function playTrack(id) {
+    const track = playlist.find(t => t.id === id);
+    if (!track) {
+        console.error("Utwór nie znaleziony:", id);
+        return;
+    }
+    currentTrackId = id;
+    audioPlayer.src = track.src;
+    console.log("Próba odtwarzania:", track.src);
+    track.playCount++;
+    audioPlayer.play().catch(error => {
+        console.error("Błąd odtwarzania:", error, "Ścieżka:", track.src);
+        alert("Nie udało się odtworzyć utworu: " + error.message);
+    });
+    isPlaying = true;
+    playPauseBtn.textContent = "❚❚";
+    prevBtn.disabled = nextBtn.disabled = playPauseBtn.disabled = false;
+    currentTrackDisplay.textContent = `${track.title} - ${track.author}`;
+    renderPlaylists();
+}
+
+function togglePlayPause() {
+    if (!currentTrackId) return;
+    if (isPlaying) {
+        audioPlayer.pause();
+        playPauseBtn.textContent = "▶";
+        isPlaying = false;
+    } else {
+        audioPlayer.play().catch(error => {
+            console.error("Błąd odtwarzania:", error);
+            alert("Nie udało się odtworzyć utworu: " + error.message);
+        });
+        playPauseBtn.textContent = "❚❚";
+        isPlaying = true;
+    }
+    renderPlaylists();
+}
+
+function nextTrack() {
+    let idx = playlist.findIndex(t => t.id === currentTrackId);
+    if (idx < playlist.length - 1) playTrack(playlist[idx + 1].id);
+    else playTrack(playlist[0].id);
+}
+
+function prevTrack() {
+    let idx = playlist.findIndex(t => t.id === currentTrackId);
+    if (idx > 0) playTrack(playlist[idx - 1].id);
+    else playTrack(playlist[playlist.length - 1].id);
+}
+
+function updateProgress() {
+    if (audioPlayer.duration) {
+        progressBar.style.width = (audioPlayer.currentTime / audioPlayer.duration * 100) + "%";
+        currentTimeDisplay.textContent = formatTime(audioPlayer.currentTime);
+        durationDisplay.textContent = formatTime(audioPlayer.duration);
+    }
+}
+
+function setProgress(e) {
+    const width = this.clientWidth;
+    audioPlayer.currentTime = (e.offsetX / width) * audioPlayer.duration;
+}
+
+function formatTime(s) {
+    const m = Math.floor(s / 60), sec = Math.floor(s % 60);
+    return `${m}:${sec < 10 ? "0" : ""}${sec}`;
+}
+
+function changeSorting(type) {
+    sortBy = type;
+    sortByAddedBtn.classList.toggle("active", type === "added");
+    sortByPlaysBtn.classList.toggle("active", type === "plays");
+    renderPlaylists();
+}
+
+function addToTikTok(id) {
+    const track = playlist.find(t => t.id === id);
+    if (!track) return;
+    tiktokTrackId = id;
+    tiktokTrack.textContent = `${track.title} - ${track.author}`;
+    removeTikTokBtn.style.display = "inline-block";
+    tiktokBox.style.display = "block";
+}
+
+function renderTikTokVideos() {
+    tiktokVideosElement.innerHTML = "";
+    tiktokVideos.forEach((video, index) => {
+        const videoItem = document.createElement("div");
+        videoItem.className = "video-item";
+        videoItem.draggable = true;
+        videoItem.dataset.index = index;
+        videoItem.innerHTML = `
+            <video width="150" muted>
+                <source src="${video.src}" type="${video.mimeType}">
+                <img src="/static/placeholder.jpg" alt="Placeholder">
+            </video>
+            <p>${video.title}</p>
+            <button class="remove-btn" onclick="removeTikTokVideo(${index})">Usuń</button>
+        `;
+        tiktokVideosElement.appendChild(videoItem);
+
+        videoItem.addEventListener("dragstart", (e) => {
+            e.dataTransfer.setData("text/plain", index);
+            videoItem.classList.add("dragging");
+        });
+        videoItem.addEventListener("dragend", () => {
+            videoItem.classList.remove("dragging");
+        });
+        videoItem.addEventListener("dragover", (e) => {
             e.preventDefault();
-            const data = new FormData(form);
-
-            try {
-                const response = await fetch('/generate', {
-                    method: 'POST',
-                    body: data
-                });
-
-                if (!response.ok) {
-                    const error = await response.json();
-                    alert('Error: ' + error.error);
-                    return;
-                }
-
-                const blob = await response.blob();
-                preview.src = URL.createObjectURL(blob);
-                preview.style.display = 'block';
-            } catch (error) {
-                alert('Error: ' + error.message);
+        });
+        videoItem.addEventListener("drop", (e) => {
+            e.preventDefault();
+            const draggedIndex = parseInt(e.dataTransfer.getData("text/plain"));
+            const targetIndex = parseInt(e.target.closest(".video-item").dataset.index);
+            if (draggedIndex !== targetIndex) {
+                const [draggedVideo] = tiktokVideos.splice(draggedIndex, 1);
+                tiktokVideos.splice(targetIndex, 0, draggedVideo);
+                renderTikTokVideos();
             }
         });
-    </script>
+    });
+    tiktokBox.style.display = tiktokTrackId || tiktokVideos.length ? "block" : "none";
+}
+
+function removeTikTokVideo(index) {
+    tiktokVideos.splice(index, 1);
+    renderTikTokVideos();
+}
+
+removeTikTokBtn.onclick = () => {
+    tiktokTrackId = null;
+    tiktokTrack.textContent = "";
+    removeTikTokBtn.style.display = "none";
+    tiktokBox.style.display = tiktokVideos.length ? "block" : "none";
+};
+
+clearServerBtn.onclick = async () => {
+    if (confirm("Czy na pewno chcesz wyczyścić wszystkie przesłane pliki na serwerze?")) {
+        try {
+            const response = await fetch("/clear", {
+                method: "POST"
+            });
+            if (response.ok) {
+                alert("Serwer wyczyszczony!");
+                playlist = playlist.filter(track => !track.my);
+                tiktokVideos = [];
+                videoFiles = [];
+                renderTikTokVideos();
+                await loadServerPlaylist();
+                renderPlaylists();
+            } else {
+                const error = await response.json();
+                console.error("Błąd czyszczenia serwera:", error);
+                alert("Błąd podczas czyszczenia serwera: " + (error.error || "Nieznany błąd"));
+            }
+        } catch (error) {
+            console.error("Błąd sieci:", error);
+            alert("Błąd sieci podczas czyszczenia serwera: " + error.message);
+        }
+    }
+};
+
+audioPlayer.addEventListener("timeupdate", updateProgress);
+audioPlayer.addEventListener("ended", nextTrack);
+progressContainer.addEventListener("click", setProgress);
+playPauseBtn.onclick = togglePlayPause;
+nextBtn.onclick = nextTrack;
+prevBtn.onclick = prevTrack;
+
+addMusicBtn.onclick = () => fileInput.click();
+addVideoBtn.onclick = () => videoInput.click();
+
+fileInput.onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (!["audio/mpeg", "audio/wav", "audio/ogg"].includes(file.type)) {
+        alert("Dozwolone formaty: MP3, WAV, OGG");
+        return;
+    }
+
+    fileInfo.textContent = "Wybrano: " + file.name;
+
+    const formData = new FormData();
+    formData.append("file", file);
+
+    try {
+        const response = await fetch("/upload", {
+            method: "POST",
+            body: formData
+        });
+
+        if (response.ok) {
+            const data = await response.json();
+            console.log("Dodano utwór, ścieżka:", data.path);
+            playlist.unshift({
+                id: Date.now(),
+                title: file.name.replace(/\.[^/.]+$/, ""),
+                author: "Ja",
+                src: data.path,
+                playCount: 0,
+                addedDate: new Date(),
+                my: true
+            });
+            renderPlaylists();
+        } else {
+            const error = await response.json();
+            console.error("Błąd wysyłania pliku:", error);
+            alert("Błąd przy wysyłaniu pliku: " + (error.error || "Nieznany błąd"));
+        }
+    } catch (error) {
+        console.error("Błąd sieci:", error);
+        alert("Błąd sieci podczas wysyłania pliku: " + error.message);
+    }
+};
+
+videoInput.onchange = async (e) => {
+    const files = Array.from(e.target.files);
+    if (!files.length) return;
+    const allowedTypes = ["video/mp4", "video/avi", "video/webm", "video/quicktime"];
+    const invalidFiles = files.filter(file => !allowedTypes.includes(file.type));
+    if (invalidFiles.length) {
+        alert(`Niedozwolone pliki: ${invalidFiles.map(f => f.name).join(", ")}. Dozwolone formaty: MP4, AVI, WebM, MOV`);
+        return;
+    }
+
+    fileInfo.textContent = `Wybrano: ${files.map(f => f.name).join(", ")}`;
+    let addedVideos = 0;
+
+    for (const file of files) {
+        const formData = new FormData();
+        formData.append("file", file);
+        try {
+            const response = await fetch("/upload_video", {
+                method: "POST",
+                body: formData
+            });
+            if (response.ok) {
+                const data = await response.json();
+                console.log("Dodano wideo, ścieżka:", data.path);
+                tiktokVideos.push({
+                    id: Date.now() + Math.random(),
+                    title: file.name.replace(/\.[^/.]+$/, ""),
+                    src: data.path,
+                    mimeType: file.type
+                });
+                videoFiles.push(data.path);
+                addedVideos++;
+            } else {
+                const error = await response.json();
+                console.error(`Błąd wysyłania wideo ${file.name}:`, error);
+                alert(`Błąd przy wysyłaniu ${file.name}: ${error.error || "Nieznany błąd"}`);
+            }
+        } catch (error) {
+            console.error(`Błąd sieci dla ${file.name}:`, error);
+            alert(`Błąd sieci podczas wysyłania ${file.name}: ${error.message}`);
+        }
+    }
+
+    if (addedVideos > 0) {
+        fileInfo.textContent += ` (Dodano ${addedVideos} wideo)`;
+        renderTikTokVideos();
+    } else {
+        fileInfo.textContent += " (Nie dodano żadnych wideo)";
+    }
+};
+
+sortByAddedBtn.onclick = () => changeSorting("added");
+sortByPlaysBtn.onclick = () => changeSorting("plays");
+
+async function loadServerPlaylist() {
+    try {
+        const response = await fetch("/playlist");
+        if (!response.ok) {
+            console.error("Błąd ładowania playlisty z serwera:", response.status);
+            return;
+        }
+        const files = await response.json();
+        playlist = playlist.filter(track => !track.src.startsWith("/music/") || track.my);
+        files.forEach(file => {
+            if (!playlist.some(track => track.src === `/music/${file}`)) {
+                playlist.unshift({
+                    id: Date.now() + Math.random(),
+                    title: file.replace(/\.[^/.]+$/, ""),
+                    author: "Nieznany",
+                    src: `/music/${file}`,
+                    playCount: 0,
+                    addedDate: new Date(),
+                    my: false
+                });
+            }
+        });
+        renderPlaylists();
+    } catch (error) {
+        console.error("Błąd ładowania playlisty:", error);
+    }
+}
+
+async function loadServerVideoPlaylist() {
+    try {
+        const response = await fetch("/video_playlist");
+        if (!response.ok) {
+            console.error("Błąd ładowania playlisty wideo z serwera:", response.status);
+            return;
+        }
+        const files = await response.json();
+        videoFiles = files.map(file => `/videos/${file}`);
+        tiktokVideos = tiktokVideos.filter(video => videoFiles.includes(video.src));
+        renderTikTokVideos();
+    } catch (error) {
+        console.error("Błąd ładowania playlisty wideo:", error);
+    }
+}
+
+loadServerPlaylist();
+loadServerVideoPlaylist();
+renderPlaylists();
+</script>
 </body>
 </html>

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <title>Generator TikToków Motywacyjnych</title>
+  <style>
+    body { font-family: Arial, sans-serif; text-align: center; padding: 24px; background:#f7f7f7;}
+    .card { display:inline-block; background:#fff; padding:18px; border-radius:8px; box-shadow:0 4px 12px rgba(0,0,0,0.06); }
+    input[type=file] { width:100%; }
+    button { background:#ff0050; color:white; border:none; padding:10px 14px; border-radius:6px; cursor:pointer; }
+    video { margin-top:16px; max-width:360px; width:100%; height:auto; border-radius:8px; }
+    a.download { display:block; margin-top:8px; color:#0066cc; }
+  </style>
+</head>
+<body>
+  <h1>Generator TikToków 🎬</h1>
+
+  <div class="card">
+    <form id="form" enctype="multipart/form-data" method="post" action="/generate">
+      <label>Wybierz filmy (multiple):</label><br>
+      <input type="file" name="videos" id="videos" accept="video/*" multiple required><br><br>
+
+      <label>Wybierz muzykę:</label><br>
+      <input type="file" name="music" id="music" accept="audio/*" multiple required><br><br>
+
+      <button type="submit">Generuj TikToka</button>
+    </form>
+
+    <div id="status" style="margin-top:12px;"></div>
+    <video id="preview" controls style="display:none;"></video>
+    <a id="downloadLink" class="download" style="display:none;" target="_blank">Pobierz wygenerowany plik</a>
+  </div>
+
+  <script>
+    const form = document.getElementById('form');
+    const preview = document.getElementById('preview');
+    const status = document.getElementById('status');
+    const downloadLink = document.getElementById('downloadLink');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      status.textContent = 'Generuję film — proszę czekać...';
+      preview.style.display = 'none';
+      downloadLink.style.display = 'none';
+
+      const fd = new FormData(form);
+      try {
+        const resp = await fetch('/generate', { method: 'POST', body: fd });
+        if (!resp.ok) {
+          const err = await resp.json();
+          alert('Błąd: ' + (err.error || 'nieznany'));
+          status.textContent = '';
+          return;
+        }
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        preview.src = url;
+        preview.style.display = 'block';
+        downloadLink.href = url;
+        downloadLink.download = 'tiktok_generated.mp4';
+        downloadLink.style.display = 'block';
+        status.textContent = 'Gotowe — podgląd i pobieranie poniżej.';
+      } catch (err) {
+        alert('Błąd: ' + err.message);
+        status.textContent = '';
+      }
+    });
+  </script>
+</body>
+</html>
