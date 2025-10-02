@@ -287,8 +287,8 @@ function renderTikTokVideos() {
             const draggedIndex = parseInt(e.dataTransfer.getData("text/plain"));
             const targetIndex = parseInt(e.target.closest(".video-item").dataset.index);
             if (draggedIndex !== targetIndex) {
-                const [draggedVideo] = tiktokVideos.splice(draggedIndex, 1);
-                tiktokVideos.splice(targetIndex, 0, draggedVideo);
+                // Zamiana miejsc (swap) między draggedIndex i targetIndex
+                [tiktokVideos[draggedIndex], tiktokVideos[targetIndex]] = [tiktokVideos[targetIndex], tiktokVideos[draggedIndex]];
                 renderTikTokVideos();
             }
         });
@@ -296,7 +296,29 @@ function renderTikTokVideos() {
     tiktokBox.style.display = tiktokTrackId || tiktokVideos.length ? "block" : "none";
 }
 
-function removeTikTokVideo(index) {
+async function removeTikTokVideo(index) {
+    const video = tiktokVideos[index];
+    if (video && video.thumbnail && video.thumbnail !== "/static/placeholder.jpg") {
+        try {
+            const thumbnailFilename = video.thumbnail.split("/").pop(); // Pobierz nazwę pliku miniaturki (np. nazwa_pliku.mov.jpg)
+            const response = await fetch("/remove_thumbnail", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ filename: thumbnailFilename })
+            });
+            if (response.ok) {
+                const result = await response.json();
+                console.log(`Usunięto miniaturkę: ${thumbnailFilename} - ${result.message}`);
+            } else {
+                const error = await response.json();
+                console.error(`Błąd usuwania miniaturki ${thumbnailFilename}:`, error);
+            }
+        } catch (error) {
+            console.error(`Błąd sieci podczas usuwania miniaturki dla ${video.title}:`, error);
+        }
+    }
     tiktokVideos.splice(index, 1);
     renderTikTokVideos();
 }
