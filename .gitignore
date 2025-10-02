@@ -1,2 +1,8 @@
+# Ignoruj foldery z dużymi plikami
 videos/
 music/
+
+# Ignoruj konkretne duże pliki
+input.mp4
+output_tiktok.mp4
+
