@@ -85,7 +85,7 @@ def upload_video():
         file.save(save_path)
         print(f"Zapisano plik wideo: {save_path}")
         thumbnail_success = generate_thumbnail(save_path, thumbnail_path)
-        thumbnail_url = f"/static/thumbnails/{thumbnail_filename}" if thumbnail_success and os.path.exists(thumbnail_path) else None
+        thumbnail_url = f"/static/thumbnails/{thumbnail_filename}" if thumbnail_success and os.path.exists(thumbnail_path) else "/static/placeholder.jpg"
         print(f"Thumbnail URL: {thumbnail_url} dla pliku {safe_filename}")
         return jsonify({"path": f"/videos/{safe_filename}", "thumbnail": thumbnail_url, "original_name": file.filename})
     except Exception as e:
