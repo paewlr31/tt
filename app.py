@@ -19,6 +19,7 @@ def sanitize_filename(filename):
     safe_name = re.sub(r'[^a-zA-Z0-9]', '_', name).strip('_')
     base_name = safe_name
     counter = 1
+    # Sprawdzamy odpowiedni folder w zależności od rozszerzenia
     folder = VIDEO_FOLDER if ext.lower() in ['.mp4', '.avi', '.webm', '.mov'] else UPLOAD_FOLDER
     save_path = os.path.join(folder, safe_name + ext.lower())
     while os.path.exists(save_path):
@@ -30,7 +31,7 @@ def sanitize_filename(filename):
 def generate_thumbnail(video_path, thumbnail_path):
     """Generuje miniaturkę dla pliku wideo przy użyciu FFmpeg."""
     try:
-        stream = ffmpeg.input(video_path, ss=0)
+        stream = ffmpeg.input(video_path, ss=0)  # Pierwsza klatka
         stream = ffmpeg.output(stream, thumbnail_path, vframes=1, format='image2', loglevel='error')
         ffmpeg.run(stream)
         print(f"Wygenerowano miniaturkę: {thumbnail_path}")
@@ -63,7 +64,7 @@ def upload():
         print(f"Zapisano plik audio: {save_path}")
         return jsonify({"path": f"/music/{safe_filename}", "original_name": file.filename})
     except Exception as e:
-        print(f"Błąd zapisu pliku audio {file.filename}: {str(e)}")
+        print(f"Błąd zapisu pliku audio: {str(e)}")
         return jsonify({"error": f"Błąd zapisu pliku: {str(e)}"}), 500
 
 @app.route("/upload_video", methods=["POST"])
@@ -84,11 +85,11 @@ def upload_video():
         file.save(save_path)
         print(f"Zapisano plik wideo: {save_path}")
         thumbnail_success = generate_thumbnail(save_path, thumbnail_path)
-        thumbnail_url = f"/static/thumbnails/{thumbnail_filename}" if thumbnail_success and os.path.exists(thumbnail_path) else "/static/placeholder.jpg"
+        thumbnail_url = f"/static/thumbnails/{thumbnail_filename}" if thumbnail_success and os.path.exists(thumbnail_path) else None
         print(f"Thumbnail URL: {thumbnail_url} dla pliku {safe_filename}")
         return jsonify({"path": f"/videos/{safe_filename}", "thumbnail": thumbnail_url, "original_name": file.filename})
     except Exception as e:
-        print(f"Błąd zapisu pliku wideo {file.filename}: {str(e)}")
+        print(f"Błąd zapisu pliku wideo: {str(e)}")
         return jsonify({"error": f"Błąd zapisu pliku: {str(e)}"}), 500
 
 @app.route("/remove_thumbnail", methods=["POST"])
@@ -98,10 +99,11 @@ def remove_thumbnail():
         return jsonify({"error": "Brak nazwy pliku miniaturki"}), 400
     
     filename = data["filename"]
-    video_filename = data.get("video_filename")
+    video_filename = data.get("video_filename")  # Pobieramy video_filename, jeśli istnieje
     thumbnail_path = os.path.join(THUMBNAIL_FOLDER, filename)
     failed_files = []
 
+    # Usuwanie pliku wideo, jeśli podano video_filename
     if video_filename:
         video_path = os.path.join(VIDEO_FOLDER, video_filename)
         if os.path.exists(video_path):
@@ -112,6 +114,7 @@ def remove_thumbnail():
                 print(f"Nie można usunąć pliku wideo {video_path}: {str(e)}")
                 failed_files.append(video_path)
     
+    # Usuwanie miniaturki
     if os.path.exists(thumbnail_path):
         try:
             os.unlink(thumbnail_path)

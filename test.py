@@ -238,7 +238,7 @@ def remove_black_bars_and_resize(input_path, final_output_path):
         sys.exit(1)
 
 if __name__ == "__main__":
-    input_file = "input.mp4"   
+    input_file = "input.MOV"   
     output_file = "output_tiktok.mp4" 
     
     remove_black_bars_and_resize(input_file, output_file)
