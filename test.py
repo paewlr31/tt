@@ -221,7 +221,7 @@ def resize_to_tiktok(input_path, output_path, target_width=1080, target_height=1
         if final_width and final_height:
             print(f"Wymiary wynikowe: {final_width}x{final_height} {final_fps}FPS")
             if final_width == target_width and final_height == target_height:
-                print("✓ Sukces: Wymiary docelowe 1080x1920 osiągnięte!")
+                print("[OK] Sukces: Wymiary docelowe 1080x1920 osiągnięte!")
         
     except ffmpeg.Error as e:
         print('Błąd FFmpeg przy skalowaniu:', e.stderr.decode() if e.stderr else str(e))
@@ -238,9 +238,9 @@ def remove_black_bars_and_resize(input_path, final_output_path, temp_file):
         bars_removed = remove_black_bars(input_path, temp_file)
         
         if bars_removed:
-            print("✓ Czarne pasy usunięte pomyślnie")
+            print("[OK] Czarne pasy usunięte pomyślnie")
         else:
-            print("✓ Brak czarnych pasów do usunięcia")
+            print("[OK] Brak czarnych pasów do usunięcia")
         
         # KROK 2: Skaluj do formatu TikTok
         print(f"Rozpoczynam KROK 2 dla {input_path}...")
@@ -254,7 +254,7 @@ def remove_black_bars_and_resize(input_path, final_output_path, temp_file):
         except Exception as e:
             print(f"Uwaga: Nie udało się usunąć pliku tymczasowego: {temp_file}")
         
-        print(f"✓ Przetwarzanie zakończone pomyślnie dla {final_output_path}!")
+        print(f"[OK] Przetwarzanie zakończone pomyślnie dla {final_output_path}!")
         
     except Exception as e:
         print(f'Błąd: {e}')
@@ -276,7 +276,7 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder):
             if os.path.isfile(os.path.join(video_folder, f)) and f.lower().endswith('.mp4')
         ]
         if not video_files:
-            print("✗ Nie znaleziono filmów w folderze", video_folder)
+            print("[ERROR] Nie znaleziono filmów w folderze", video_folder)
             return
         
         # Pobierz plik muzyczny
@@ -286,7 +286,7 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder):
             if os.path.isfile(os.path.join(audio_folder, f)) and f.lower().endswith(audio_extensions)
         ]
         if not audio_files:
-            print("✗ Nie znaleziono plików audio w folderze", audio_folder)
+            print("[ERROR] Nie znaleziono plików audio w folderze", audio_folder)
             return
         audio_path = os.path.join(audio_folder, audio_files[0])  # Wybierz pierwszy plik
         print(f"Wybrano plik muzyczny: {audio_path}")
@@ -294,14 +294,14 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder):
         # Pobierz długość muzyki
         audio_duration = get_audio_duration(audio_path)
         if audio_duration is None:
-            print("✗ Nie udało się odczytać długości muzyki")
+            print("[ERROR] Nie udało się odczytać długości muzyki")
             return
         print(f"Długość muzyki: {audio_duration:.2f} sekund")
         
         # Wykryj bity
         beat_times = detect_beats(audio_path)
         if not beat_times:
-            print("✗ Nie wykryto bitów w muzyce, używam domyślnych interwałów")
+            print("[ERROR] Nie wykryto bitów w muzyce, używam domyślnych interwałów")
             beat_times = [float(i) for i in range(0, int(max(1, audio_duration)), 1)]  # Domyślne bity co 1s
         if beat_times[-1] < audio_duration:
             beat_times.append(audio_duration)  # Ensure last segment covers remaining duration
@@ -371,7 +371,7 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder):
         # Weryfikacja
         width, height, fps, pix_fmt, duration = get_video_info(output_path)
         if width and height:
-            print(f"✓ Finalne wideo: {width}x{height} {fps}FPS, czas trwania: {duration:.2f}s")
+            print(f"[OK] Finalne wideo: {width}x{height} {fps}FPS, czas trwania: {duration:.2f}s")
         
     except Exception as e:
         print(f'Inny błąd przy sklejaniu: {e}')
@@ -396,7 +396,7 @@ if __name__ == "__main__":
     ]
     
     if not input_files:
-        print("✗ Nie znaleziono plików .mov lub .mp4 w folderze videos")
+        print("[ERROR] Nie znaleziono plików .mov lub .mp4 w folderze videos")
         sys.exit(1)
     
     print(f"Znaleziono {len(input_files)} plików do przetworzenia: {input_files}")
@@ -414,7 +414,7 @@ if __name__ == "__main__":
         try:
             remove_black_bars_and_resize(input_path, output_path, temp_file)
         except Exception as e:
-            print(f"✗ Nie udało się przetworzyć pliku {input_file}: {e}")
+            print(f"[ERROR] Nie udało się przetworzyć pliku {input_file}: {e}")
             continue
         
         # Weryfikacja finalna
@@ -422,9 +422,9 @@ if __name__ == "__main__":
         print(f"WERYFIKACJA FINALNEGO PLIKU ({output_path}):")
         width, height, fps, pix_fmt, duration = get_video_info(output_path)
         if width and height:
-            print(f"✓ Finalne wideo: {width}x{height} {fps}FPS, format: {pix_fmt}")
+            print(f"[OK] Finalne wideo: {width}x{height} {fps}FPS, format: {pix_fmt}")
         else:
-            print(f"✗ Nie udało się odczytać wymiarów finalnego pliku: {output_path}")
+            print(f"[ERROR] Nie udało się odczytać wymiarów finalnego pliku: {output_path}")
     
     # Opcjonalne czyszczenie folderu videos
     clear_input_folder = True  # Ustaw na False, jeśli nie chcesz usuwać oryginalnych plików
@@ -437,7 +437,7 @@ if __name__ == "__main__":
                 print(f"Usunięto oryginalny plik: {input_path}")
             except Exception as e:
                 print(f"Nie udało się usunąć pliku {input_path}: {e}")
-        print("✓ Folder videos wyczyszczony!")
+        print("[OK] Folder videos wyczyszczony!")
     
     # Sklejanie filmów z muzyką
     concatenate_videos_with_music(output_folder, audio_folder, final_output_folder)

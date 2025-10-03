@@ -2,7 +2,9 @@ import os
 import re
 import ffmpeg
 from datetime import datetime
-from flask import Flask, render_template, request, jsonify, send_from_directory
+import subprocess
+import glob
+from flask import Flask, after_this_request, render_template, request, jsonify, send_from_directory, Response, send_file
 
 app = Flask(__name__)
 
@@ -175,7 +177,43 @@ def serve_thumbnail(filename):
     except Exception as e:
         print(f"Błąd serwowania miniaturki {filename}: {str(e)}")
         return jsonify({"error": f"Nie znaleziono miniaturki: {filename}"}), 404
+@app.route("/render", methods=["GET"])
+def render_tiktok():
+    def generate_logs():
+        process = subprocess.Popen(
+            ["python", "test.py"],  # odpalamy Twój kod
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            universal_newlines=True
+        )
+        for line in process.stdout:
+            yield f"data: {line.strip()}\n\n"
+        process.wait()
+        yield "data: ✅ Rendering zakończony!\n\n"
 
+    return Response(generate_logs(), mimetype="text/event-stream")
+
+
+@app.route("/download", methods=["GET"])
+def download_result():
+    # Pobranie ostatnio wygenerowanego pliku .mp4 w folderze ttFinalVideo
+    files = glob.glob("ttFinalVideo/*.mp4")
+    if not files:
+        return "Brak wygenerowanego pliku", 404
+    
+    latest_file = max(files, key=os.path.getctime)  # najnowszy plik
+
+    @after_this_request
+    def remove_file(response):
+        try:
+            os.remove(latest_file)
+            print(f"Usunięto plik po pobraniu: {latest_file}")
+        except Exception as e:
+            print(f"Nie udało się usunąć pliku: {e}")
+        return response
+
+    # Wysyłamy plik do użytkownika
+    return send_file(latest_file, as_attachment=True, download_name="TikTok_Final.mp4")
 @app.route("/clear", methods=["POST"])
 def clear():
     try:

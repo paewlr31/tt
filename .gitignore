@@ -1,6 +1,9 @@
 # Ignoruj foldery z dużymi plikami
 videos/
 music/
+ttFinalVideo/
+resizedVideos/
+static/
 
 # Ignoruj konkretne duże pliki
 input.mp4

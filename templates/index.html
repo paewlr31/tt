@@ -62,14 +62,27 @@
 </div>
 
 <!-- TikTok box -->
-<div class="tiktok-box" id="tiktok-box" style="display: none;">
+<div class="tiktok-box" id="tiktok-box" style="display: block;">
     <h2>Dodane do TikToka</h2>
     <h3>Muzyka</h3>
     <p id="tiktok-track"></p>
     <button class="remove-btn" id="remove-tiktok" style="display: none;">Usuń muzykę</button>
     <h3>Filmy</h3>
     <div class="tiktok-videos" id="tiktok-videos"></div>
-    <button class="generate-tiktok-btn" id="generate-tiktok-btn" style="display: none;">Generuj TikToka</button>
+
+    <!-- przycisk renderowania -->
+    <button class="generate-tiktok-btn" id="generate-tiktok-btn">🎬 Generuj TikToka</button>
+
+    <!-- logi -->
+    <div id="render-logs" style="
+        background:#111; color:#0f0; padding:10px; 
+        font-family:monospace; max-height:300px; overflow-y:auto;
+        margin-top:15px; border-radius:8px;">
+        <strong>Logi:</strong><br>
+    </div>
+
+    <!-- link do pobrania -->
+    <a id="download-link" href="/download" style="display:none; margin-top:10px; color:blue;">⬇ Pobierz gotowego TikToka</a>
 </div>
 
 <!-- Player -->
@@ -151,7 +164,24 @@ const removeTikTokBtn = document.getElementById("remove-tiktok");
 const clearServerBtn = document.getElementById("clear-server-btn");
 const tiktokVideosElement = document.getElementById("tiktok-videos");
 const generateTikTokBtn = document.getElementById("generate-tiktok-btn");
+document.getElementById("generate-tiktok-btn").onclick = () => {
+    const logBox = document.getElementById("render-logs");
+    const downloadLink = document.getElementById("download-link");
+    logBox.innerHTML = "<strong>Logi:</strong><br>";
+    downloadLink.style.display = "none";
 
+    const eventSource = new EventSource("/render");
+
+    eventSource.onmessage = (event) => {
+        logBox.innerHTML += `<div>${event.data}</div>`;
+        logBox.scrollTop = logBox.scrollHeight;
+
+        if (event.data.includes("✅")) {
+            eventSource.close();
+            downloadLink.style.display = "block";
+        }
+    };
+};
 function renderPlaylists() {
     playlistElement.innerHTML = "";
     myPlaylistElement.innerHTML = "";
