@@ -401,52 +401,69 @@ addVideoBtn.onclick = () => videoInput.click();
 fileInput.onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+
     if (!["audio/mpeg", "audio/wav", "audio/ogg"].includes(file.type)) {
         alert("Dozwolone formaty: MP3, WAV, OGG");
         return;
     }
 
-    fileInfo.textContent = "Wybrano: " + file.name;
+    const tempAudio = document.createElement("audio");
+    tempAudio.src = URL.createObjectURL(file);
 
-    const formData = new FormData();
-    formData.append("file", file);
-
-    try {
-        const response = await fetch("/upload", {
-            method: "POST",
-            body: formData
-        });
-
-        if (response.ok) {
-            const data = await response.json();
-            console.log("Dodano utwór, ścieżka:", data.path);
-            const newTrack = {
-                id: Date.now(),
-                title: file.name.replace(/\.[^/.]+$/, ""),
-                author: "Ja",
-                src: data.path,
-                playCount: 0,
-                addedDate: new Date(),
-                my: true
-            };
-            playlist.unshift(newTrack);
-            // Automatyczne dodanie do TikToka
-            tiktokTrackId = newTrack.id;
-            tiktokTrack.textContent = `${newTrack.title} - ${newTrack.author}`;
-            removeTikTokBtn.style.display = "inline-block";
-            tiktokBox.style.display = "block";
-            updateGenerateTikTokButton();
-            renderPlaylists();
-        } else {
-            const error = await response.json();
-            console.error("Błąd wysyłania pliku:", error);
-            alert("Błąd przy wysyłaniu pliku: " + (error.error || "Nieznany błąd"));
+    tempAudio.addEventListener("loadedmetadata", async () => {
+        const duration = tempAudio.duration;
+        if (duration > 60) {
+            alert(`Plik jest za długi (${Math.round(duration)}s). Maksymalna długość to 60 sekund.`);
+            fileInput.value = ""; // czyścimy wybór
+            fileInfo.textContent = "Nie wybrano pliku (za długi)";
+            return;
         }
-    } catch (error) {
-        console.error("Błąd sieci:", error);
-        alert("Błąd sieci podczas wysyłania pliku: " + error.message);
-    }
+
+        // jeśli plik OK -> normalny upload
+        fileInfo.textContent = "Wybrano: " + file.name;
+
+        const formData = new FormData();
+        formData.append("file", file);
+
+        try {
+            const response = await fetch("/upload", {
+                method: "POST",
+                body: formData
+            });
+
+            if (response.ok) {
+                const data = await response.json();
+                console.log("Dodano utwór, ścieżka:", data.path);
+                const newTrack = {
+                    id: Date.now(),
+                    title: file.name.replace(/\.[^/.]+$/, ""),
+                    author: "Ja",
+                    src: data.path,
+                    playCount: 0,
+                    addedDate: new Date(),
+                    my: true
+                };
+                playlist.unshift(newTrack);
+
+                // Automatyczne dodanie do TikToka
+                tiktokTrackId = newTrack.id;
+                tiktokTrack.textContent = `${newTrack.title} - ${newTrack.author}`;
+                removeTikTokBtn.style.display = "inline-block";
+                tiktokBox.style.display = "block";
+                updateGenerateTikTokButton();
+                renderPlaylists();
+            } else {
+                const error = await response.json();
+                console.error("Błąd wysyłania pliku:", error);
+                alert("Błąd przy wysyłaniu pliku: " + (error.error || "Nieznany błąd"));
+            }
+        } catch (error) {
+            console.error("Błąd sieci:", error);
+            alert("Błąd sieci podczas wysyłania pliku: " + error.message);
+        }
+    });
 };
+
 
 videoInput.onchange = async (e) => {
     const files = Array.from(e.target.files);

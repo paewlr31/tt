@@ -3,6 +3,9 @@ import sys
 import re
 import math
 import os
+import librosa
+import numpy as np
+from moviepy.editor import VideoFileClip, AudioFileClip, concatenate_videoclips
 
 def get_video_info(input_path):
     """Pobiera informacje o wideo"""
@@ -26,13 +29,43 @@ def get_video_info(input_path):
             else:
                 fps = 60.0
             
-            return width, height, fps, pix_fmt
+            duration = float(probe['format']['duration']) if 'duration' in probe['format'] else None
+            return width, height, fps, pix_fmt, duration
         
-        return None, None, 60.0, 'yuv420p'
+        return None, None, 60.0, 'yuv420p', None
         
     except Exception as e:
         print(f"Błąd przy odczycie informacji o wideo: {e}")
-        return None, None, 60.0, 'yuv420p'
+        return None, None, 60.0, 'yuv420p', None
+
+def get_audio_duration(audio_path):
+    """Pobiera długość pliku audio"""
+    try:
+        probe = ffmpeg.probe(audio_path)
+        duration = float(probe['format']['duration'])
+        return duration
+    except Exception as e:
+        print(f"Błąd przy odczycie długości audio: {e}")
+        return None
+
+def detect_beats(audio_path):
+    """Wykrywa bity w pliku audio za pomocą librosa"""
+    try:
+        y, sr = librosa.load(audio_path, sr=None)
+        tempo, beat_frames = librosa.beat.beat_track(y=y, sr=sr)
+
+        # Jeśli tempo jest tablicą, weź pierwszą wartość
+        if isinstance(tempo, (np.ndarray, list)):
+            tempo = float(tempo[0])
+
+        beat_times = librosa.frames_to_time(beat_frames, sr=sr).tolist()
+        print(f"Wykryto tempo: {tempo:.2f} BPM")
+        print(f"Znaczniki bitów (sekundy): {beat_times}")
+        return beat_times
+    except Exception as e:
+        print(f"Błąd przy wykrywaniu bitów: {e}")
+        return []
+
 
 def remove_black_bars(input_path, output_path):
     """KROK 1: Usuwa czarne pasy i zapisuje plik pośredni"""
@@ -136,7 +169,7 @@ def resize_to_tiktok(input_path, output_path, target_width=1080, target_height=1
         print(f"KROK 2: Skalowanie do formatu 1080x1920 dla {input_path}...")
         
         # Pobierz informacje o wideo PO usunięciu pasów
-        width, height, fps, pix_fmt = get_video_info(input_path)
+        width, height, fps, pix_fmt, duration = get_video_info(input_path)
         if width is None:
             print("Błąd: Nie udało się odczytać wymiarów wideo")
             return
@@ -184,7 +217,7 @@ def resize_to_tiktok(input_path, output_path, target_width=1080, target_height=1
         print(f"Gotowe! Zapisano do {output_path} (bez dźwięku)")
         
         # Weryfikacja
-        final_width, final_height, final_fps, final_pix_fmt = get_video_info(output_path)
+        final_width, final_height, final_fps, final_pix_fmt, final_duration = get_video_info(output_path)
         if final_width and final_height:
             print(f"Wymiary wynikowe: {final_width}x{final_height} {final_fps}FPS")
             if final_width == target_width and final_height == target_height:
@@ -232,13 +265,128 @@ def remove_black_bars_and_resize(input_path, final_output_path, temp_file):
             pass
         raise
 
+def concatenate_videos_with_music(video_folder, audio_folder, output_folder):
+    """Skleja filmy z folderu z muzyką, synchronizując zmiany z bitami"""
+    try:
+        print(f"Sklejanie filmów z folderu {video_folder} z muzyką z folderu {audio_folder}...")
+        
+        # Pobierz listę filmów
+        video_files = [
+            f for f in os.listdir(video_folder)
+            if os.path.isfile(os.path.join(video_folder, f)) and f.lower().endswith('.mp4')
+        ]
+        if not video_files:
+            print("✗ Nie znaleziono filmów w folderze", video_folder)
+            return
+        
+        # Pobierz plik muzyczny
+        audio_extensions = ('.mp3', '.wav')
+        audio_files = [
+            f for f in os.listdir(audio_folder)
+            if os.path.isfile(os.path.join(audio_folder, f)) and f.lower().endswith(audio_extensions)
+        ]
+        if not audio_files:
+            print("✗ Nie znaleziono plików audio w folderze", audio_folder)
+            return
+        audio_path = os.path.join(audio_folder, audio_files[0])  # Wybierz pierwszy plik
+        print(f"Wybrano plik muzyczny: {audio_path}")
+        
+        # Pobierz długość muzyki
+        audio_duration = get_audio_duration(audio_path)
+        if audio_duration is None:
+            print("✗ Nie udało się odczytać długości muzyki")
+            return
+        print(f"Długość muzyki: {audio_duration:.2f} sekund")
+        
+        # Wykryj bity
+        beat_times = detect_beats(audio_path)
+        if not beat_times:
+            print("✗ Nie wykryto bitów w muzyce, używam domyślnych interwałów")
+            beat_times = [float(i) for i in range(0, int(max(1, audio_duration)), 1)]  # Domyślne bity co 1s
+        if beat_times[-1] < audio_duration:
+            beat_times.append(audio_duration)  # Ensure last segment covers remaining duration
+        
+        # Przygotuj listę klipów
+        clips = []
+        video_paths = [os.path.join(video_folder, f) for f in video_files]
+        offsets = {path: 0.0 for path in video_paths}  # Śledzenie offsetów dla każdego filmu
+        n = len(video_paths)
+        
+        for i in range(len(beat_times) - 1):
+            start = beat_times[i]
+            end = beat_times[i + 1]
+            duration = end - start
+            src = video_paths[i % n]
+            
+            # Wczytaj klip wideo
+            clip = VideoFileClip(src)
+            clip = clip.without_audio()  # Usuń oryginalny dźwięk
+            
+            # Ustaw offset i przytnij klip
+            offset = offsets.get(src, 0)
+            if offset + duration > clip.duration:
+                offset = 0  # Resetuj, jeśli koniec filmu
+            sub = clip.subclip(offset, min(offset + duration, clip.duration))
+            
+            # Jeśli klip jest za krótki, zapętl go
+            if sub.duration < duration:
+                loops = int(np.ceil(duration / sub.duration))
+                sub = concatenate_videoclips([sub] * loops).subclip(0, duration)
+            else:
+                sub = sub.set_duration(duration)
+            
+            clips.append(sub)
+            offsets[src] = offset + duration
+            print(f"Dodano segment: {os.path.basename(src)}, start={offset:.2f}s, duration={duration:.2f}s")
+        
+        # Sklej klipy i dodaj muzykę
+        
+        final = concatenate_videoclips(clips, method="chain")
+
+        audio_clip = AudioFileClip(audio_path)
+        final = final.set_audio(audio_clip)
+        
+        # Zapisz wynik
+        output_path = os.path.join(output_folder, "ttFinalVideo.mp4")
+        final.write_videofile(
+            output_path,
+            fps=60,  # Match original video FPS
+            codec="libx264",
+            audio_codec="aac",
+            preset="fast",
+            threads=4
+        )
+        
+        print(f"Gotowe! Zapisano sklejoną wersję do {output_path}")
+        
+        # Zamknij klipy
+        try:
+            final.close()
+            audio_clip.close()
+            for c in clips:
+                c.close()
+        except Exception as e:
+            print(f"Błąd przy zamykaniu klipów: {e}")
+        
+        # Weryfikacja
+        width, height, fps, pix_fmt, duration = get_video_info(output_path)
+        if width and height:
+            print(f"✓ Finalne wideo: {width}x{height} {fps}FPS, czas trwania: {duration:.2f}s")
+        
+    except Exception as e:
+        print(f'Inny błąd przy sklejaniu: {e}')
+        raise
+
 if __name__ == "__main__":
     # Foldery wejściowe i wyjściowe
     input_folder = "videos"
     output_folder = "resizedVideos"
+    audio_folder = "music"
+    final_output_folder = "ttFinalVideo"
     
-    # Tworzenie folderu wyjściowego, jeśli nie istnieje
+    # Tworzenie folderów wyjściowych, jeśli nie istnieją
     os.makedirs(output_folder, exist_ok=True)
+    os.makedirs(final_output_folder, exist_ok=True)
     
     # Pobieranie listy plików .mov i .mp4 z folderu videos
     supported_extensions = ('.mov', '.mp4')
@@ -272,7 +420,7 @@ if __name__ == "__main__":
         # Weryfikacja finalna
         print("\n" + "="*50)
         print(f"WERYFIKACJA FINALNEGO PLIKU ({output_path}):")
-        width, height, fps, pix_fmt = get_video_info(output_path)
+        width, height, fps, pix_fmt, duration = get_video_info(output_path)
         if width and height:
             print(f"✓ Finalne wideo: {width}x{height} {fps}FPS, format: {pix_fmt}")
         else:
@@ -290,3 +438,6 @@ if __name__ == "__main__":
             except Exception as e:
                 print(f"Nie udało się usunąć pliku {input_path}: {e}")
         print("✓ Folder videos wyczyszczony!")
+    
+    # Sklejanie filmów z muzyką
+    concatenate_videos_with_music(output_folder, audio_folder, final_output_folder)
