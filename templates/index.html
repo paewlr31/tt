@@ -33,6 +33,19 @@
     .video-item video, .video-item img { width: 100%; height: auto; border-radius: 5px; }
     .video-item .remove-btn { position: absolute; top: 5px; right: 5px; }
     .video-item.dragging { opacity: 0.5; }
+    @keyframes dots {
+    0% { content: "."; }
+    33% { content: ".."; }
+    66% { content: "..."; }
+    100% { content: "."; }
+    }
+    .loading::after {
+        content: ".";
+        display: inline-block;
+        width: 1em;
+        text-align: left;
+        animation: dots 1.5s steps(3, end) infinite;
+    }
 </style>
 </head>
 <body>
@@ -445,10 +458,11 @@ videoInput.onchange = async (e) => {
         return;
     }
 
-    fileInfo.textContent = `Wybrano: ${files.map(f => f.name).join(", ")}`;
+    fileInfo.classList.add("loading");
+    fileInfo.textContent = `Trwa dodawanie filmików do obróbki, proszę czekać (0/${files.length})`;
     let addedVideos = 0;
 
-    for (const file of files) {
+    for (const [index, file] of files.entries()) {
         const formData = new FormData();
         formData.append("file", file);
         try {
@@ -472,6 +486,7 @@ videoInput.onchange = async (e) => {
                 });
                 videoFiles.push(data.path);
                 addedVideos++;
+                fileInfo.textContent = `Trwa dodawanie filmików do obróbki, proszę czekać (${addedVideos}/${files.length})`;
             } else {
                 const error = await response.json();
                 console.error(`Błąd wysyłania wideo ${file.name}:`, error);
@@ -483,11 +498,12 @@ videoInput.onchange = async (e) => {
         }
     }
 
+    fileInfo.classList.remove("loading");
     if (addedVideos > 0) {
-        fileInfo.textContent += ` (Dodano ${addedVideos} wideo)`;
+        fileInfo.textContent = `Dodano ${addedVideos} z ${files.length} wideo`;
         renderTikTokVideos();
     } else {
-        fileInfo.textContent += " (Nie dodano żadnych wideo)";
+        fileInfo.textContent = `Nie dodano żadnych wideo`;
     }
 };
 
