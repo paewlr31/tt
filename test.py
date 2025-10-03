@@ -4,7 +4,6 @@ import re
 import math
 import os
 
-#zmieniac fimiki w petli
 def get_video_info(input_path):
     """Pobiera informacje o wideo"""
     try:
@@ -38,7 +37,7 @@ def get_video_info(input_path):
 def remove_black_bars(input_path, output_path):
     """KROK 1: Usuwa czarne pasy i zapisuje plik pośredni"""
     try:
-        print("KROK 1: Usuwanie czarnych pasów...")
+        print(f"KROK 1: Usuwanie czarnych pasów dla {input_path}...")
         
         # Analiza czarnych pasów
         probe = ffmpeg.input(input_path, ss=0, t=10)
@@ -132,9 +131,9 @@ def calculate_scale_params(input_width, input_height, target_width=1080, target_
     return new_width, new_height, need_padding
 
 def resize_to_tiktok(input_path, output_path, target_width=1080, target_height=1920):
-    """KROK 2: Skalowanie do formatu TikTok 1080x1920 - POPRAWIONE"""
+    """KROK 2: Skalowanie do formatu TikTok 1080x1920 - POPRAWIONE, bez dźwięku"""
     try:
-        print("KROK 2: Skalowanie do formatu 1080x1920...")
+        print(f"KROK 2: Skalowanie do formatu 1080x1920 dla {input_path}...")
         
         # Pobierz informacje o wideo PO usunięciu pasów
         width, height, fps, pix_fmt = get_video_info(input_path)
@@ -160,7 +159,7 @@ def resize_to_tiktok(input_path, output_path, target_width=1080, target_height=1
         final_filter = ",".join(filters)
         print(f"Finalny filtr: {final_filter}")
         
-        # Skalowanie - POPRAWIONE PARAMETRY
+        # Skalowanie - POPRAWIONE PARAMETRY, BEZ DŹWIĘKU
         (
             ffmpeg.input(input_path)
             .output(
@@ -174,8 +173,7 @@ def resize_to_tiktok(input_path, output_path, target_width=1080, target_height=1
                     'crf': '23',                # Wyższe CRF = szybsze kodowanie
                     'pix_fmt': 'yuv420p',       # WYMUSZENIE 8-bit (kompatybilne)
                     'profile:v': 'high',        # Teraz zadziała bo mamy 8-bit
-                    'c:a': 'aac',
-                    'b:a': '192k',
+                    'an': None,                 # USUWA ŚCIEŻKĘ AUDIO
                     'movflags': '+faststart'
                 }
             )
@@ -183,7 +181,7 @@ def resize_to_tiktok(input_path, output_path, target_width=1080, target_height=1
             .run()
         )
         
-        print(f"Gotowe! Zapisano do {output_path}")
+        print(f"Gotowe! Zapisano do {output_path} (bez dźwięku)")
         
         # Weryfikacja
         final_width, final_height, final_fps, final_pix_fmt = get_video_info(output_path)
@@ -199,14 +197,11 @@ def resize_to_tiktok(input_path, output_path, target_width=1080, target_height=1
         print(f'Inny błąd przy skalowaniu: {e}')
         raise
 
-def remove_black_bars_and_resize(input_path, final_output_path):
+def remove_black_bars_and_resize(input_path, final_output_path, temp_file):
     """Główna funkcja: najpierw usuwa pasy, potem skaluje"""
     try:
-        # Plik pośredni bez czarnych pasów
-        temp_file = "temp_no_bars.mp4"
-        
         # KROK 1: Usuń czarne pasy
-        print("Rozpoczynam KROK 1...")
+        print(f"Rozpoczynam KROK 1 dla {input_path}...")
         bars_removed = remove_black_bars(input_path, temp_file)
         
         if bars_removed:
@@ -215,7 +210,7 @@ def remove_black_bars_and_resize(input_path, final_output_path):
             print("✓ Brak czarnych pasów do usunięcia")
         
         # KROK 2: Skaluj do formatu TikTok
-        print("Rozpoczynam KROK 2...")
+        print(f"Rozpoczynam KROK 2 dla {input_path}...")
         resize_to_tiktok(temp_file, final_output_path)
         
         # Sprzątanie
@@ -226,7 +221,7 @@ def remove_black_bars_and_resize(input_path, final_output_path):
         except Exception as e:
             print(f"Uwaga: Nie udało się usunąć pliku tymczasowego: {temp_file}")
         
-        print("✓ Przetwarzanie zakończone pomyślnie!")
+        print(f"✓ Przetwarzanie zakończone pomyślnie dla {final_output_path}!")
         
     except Exception as e:
         print(f'Błąd: {e}')
@@ -235,21 +230,63 @@ def remove_black_bars_and_resize(input_path, final_output_path):
                 os.remove(temp_file)
         except:
             pass
-        sys.exit(1)
+        raise
 
 if __name__ == "__main__":
-    input_file = "input.MOV"   
-    output_file = "output_tiktok.mp4" 
+    # Foldery wejściowe i wyjściowe
+    input_folder = "videos"
+    output_folder = "resizedVideos"
     
-    remove_black_bars_and_resize(input_file, output_file)
+    # Tworzenie folderu wyjściowego, jeśli nie istnieje
+    os.makedirs(output_folder, exist_ok=True)
     
-    # Weryfikacja finalna
-    print("\n" + "="*50)
-    print("WERYFIKACJA FINALNEGO PLIKU:")
-    width, height, fps, pix_fmt = get_video_info(output_file)
-    if width and height:
-        print(f"✓ Finalne wideo: {width}x{height} {fps}FPS, format: {pix_fmt}")
-    else:
-        print("✗ Nie udało się odczytać wymiarów finalnego pliku")
-
-        #2 ctrl z
+    # Pobieranie listy plików .mov i .mp4 z folderu videos
+    supported_extensions = ('.mov', '.mp4')
+    input_files = [
+        f for f in os.listdir(input_folder)
+        if os.path.isfile(os.path.join(input_folder, f)) and f.lower().endswith(supported_extensions)
+    ]
+    
+    if not input_files:
+        print("✗ Nie znaleziono plików .mov lub .mp4 w folderze videos")
+        sys.exit(1)
+    
+    print(f"Znaleziono {len(input_files)} plików do przetworzenia: {input_files}")
+    
+    # Przetwarzanie każdego pliku
+    for idx, input_file in enumerate(input_files, 1):
+        input_path = os.path.join(input_folder, input_file)
+        # Tworzenie nazwy wyjściowej (zmiana rozszerzenia na .mp4)
+        output_filename = os.path.splitext(input_file)[0] + "_tiktok.mp4"
+        output_path = os.path.join(output_folder, output_filename)
+        # Unikalny plik tymczasowy dla każdego filmu
+        temp_file = f"temp_no_bars_{idx}.mp4"
+        
+        print(f"\nPrzetwarzanie pliku {idx}/{len(input_files)}: {input_file}")
+        try:
+            remove_black_bars_and_resize(input_path, output_path, temp_file)
+        except Exception as e:
+            print(f"✗ Nie udało się przetworzyć pliku {input_file}: {e}")
+            continue
+        
+        # Weryfikacja finalna
+        print("\n" + "="*50)
+        print(f"WERYFIKACJA FINALNEGO PLIKU ({output_path}):")
+        width, height, fps, pix_fmt = get_video_info(output_path)
+        if width and height:
+            print(f"✓ Finalne wideo: {width}x{height} {fps}FPS, format: {pix_fmt}")
+        else:
+            print(f"✗ Nie udało się odczytać wymiarów finalnego pliku: {output_path}")
+    
+    # Opcjonalne czyszczenie folderu videos
+    clear_input_folder = True  # Ustaw na False, jeśli nie chcesz usuwać oryginalnych plików
+    if clear_input_folder:
+        print("\nCzyszczenie folderu videos...")
+        for input_file in input_files:
+            input_path = os.path.join(input_folder, input_file)
+            try:
+                os.remove(input_path)
+                print(f"Usunięto oryginalny plik: {input_path}")
+            except Exception as e:
+                print(f"Nie udało się usunąć pliku {input_path}: {e}")
+        print("✓ Folder videos wyczyszczony!")
