@@ -4,6 +4,7 @@ import sys
 import re
 import math
 import argparse
+import time
 from datetime import datetime
 import librosa
 import numpy as np
@@ -257,7 +258,7 @@ def split_text_to_lines(fragment, max_words_per_line=5):
     lines = []
     for i in range(0, len(words), max_words_per_line):
         lines.append(" ".join(words[i:i + max_words_per_line]))
-    return r"\n".join(lines)
+    return lines
 
 def concatenate_videos_with_music(video_folder, audio_folder, output_folder, text="", font="Impact", font_size=60, font_color="#FFFF00"):
     """Skleja filmy z folderu z muzyką, synchronizując zmiany z bitami, i dodaje tekst"""
@@ -377,6 +378,8 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
             
             drawtext_filters = []
             current_time = 0
+            line_spacing = int(font_size * 1.2)  # Odstęp między liniami (1.2 * rozmiar czcionki)
+            
             for fragment in text_fragments:
                 if not fragment:
                     current_time += fragment_duration
@@ -388,29 +391,33 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
                     print(f"[WARNING] Fragment '{fragment}' zawiera {word_count} słów, więcej niż limit 20")
                 
                 # Podziel tekst na linie
-                formatted_text = split_text_to_lines(fragment, max_words_per_line=5)
-                print(f"Formatowany tekst dla fragmentu: {formatted_text}")
+                lines = split_text_to_lines(fragment, max_words_per_line=5)
+                print(f"Podzielono fragment na linie: {lines}")
                 
-                # Escapowanie znaków specjalnych dla FFmpeg
-                formatted_text = formatted_text.replace("'", "''").replace(":", "\\:").replace("%", "\\%").replace(",", "\\,").replace("\n", "\\n")
+                # Dla każdej linii stwórz osobny filtr drawtext
+                base_y = int(1920 * 2 / 3)  # Pozycja y dla pierwszej linii (2/3 wysokości wideo)
+                for i, line in enumerate(lines):
+                    # Escapowanie znaków specjalnych dla FFmpeg
+                    escaped_line = line.replace("'", "''").replace(":", "\\:").replace("%", "\\%").replace(",", "\\,")
+                    
+                    # Stylizacja czcionki dla każdej linii
+                    drawtext = (
+                        f"drawtext=text='{escaped_line}':"
+                        f"font={font}:"
+                        f"fontsize={font_size}:"
+                        f"fontcolor={font_color}:"
+                        f"shadowcolor=black:"
+                        f"shadowx=4:shadowy=4:"
+                        f"box=1:"
+                        f"boxcolor=black@0.8:"
+                        f"boxborderw=15:"
+                        f"x=(w-text_w)/2:"
+                        f"y={base_y + i * line_spacing}:"
+                        f"enable='between(t,{current_time},{current_time + fragment_duration})'"
+                    )
+                    drawtext_filters.append(drawtext)
+                    print(f"Dodano filtr drawtext dla linii {i+1}: {drawtext}")
                 
-                # Stylizacja czcionki
-                drawtext = (
-                    f"drawtext=text='{formatted_text}':"
-                    f"font={font}:"
-                    f"fontsize={font_size}:"
-                    f"fontcolor={font_color}:"
-                    f"shadowcolor=black:"
-                    f"shadowx=4:shadowy=4:"
-                    f"box=1:"
-                    f"boxcolor=black@0.8:"
-                    f"boxborderw=15:"
-                    f"x=(w-text_w)/2:"
-                    f"y=(h*2/3):"
-                    f"enable='between(t,{current_time},{current_time + fragment_duration})'"
-                )
-                drawtext_filters.append(drawtext)
-                print(f"Dodano filtr drawtext: {drawtext}")
                 current_time += fragment_duration
             
             filter_complex = ",".join(drawtext_filters) if drawtext_filters else "null"
@@ -481,7 +488,7 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Render TikTok video with optional text")
     parser.add_argument("--text", default="", help="Text to overlay, separated by '/'")
-    parser.add_argument("--font", default="Impact", help="Font name (e.g., Impact, Arial Black, Verdana)")
+    parser.add_argument("--font", default="Impact", help="Font name (e.g., Impact, Luckiest Guy, Anton, Comic Neue)")
     parser.add_argument("--font-size", default="60", help="Font size in pixels")
     parser.add_argument("--font-color", default="#FFFF00", help="Font color in hex (e.g., #FFFF00)")
     args = parser.parse_args()
