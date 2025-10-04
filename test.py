@@ -251,7 +251,15 @@ def remove_black_bars_and_resize(input_path, final_output_path, temp_file):
             pass
         raise
 
-def concatenate_videos_with_music(video_folder, audio_folder, output_folder, text="", font="Arial", font_size=48):
+def split_text_to_lines(fragment, max_words_per_line=5):
+    """Dzieli tekst na linie po max_words_per_line słów"""
+    words = fragment.split()
+    lines = []
+    for i in range(0, len(words), max_words_per_line):
+        lines.append(" ".join(words[i:i + max_words_per_line]))
+    return r"\n".join(lines)
+
+def concatenate_videos_with_music(video_folder, audio_folder, output_folder, text="", font="Impact", font_size=60, font_color="#FFFF00"):
     """Skleja filmy z folderu z muzyką, synchronizując zmiany z bitami, i dodaje tekst"""
     try:
         print(f"Sklejanie filmów z folderu {video_folder} z muzyką z folderu {audio_folder}...")
@@ -325,8 +333,16 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
         # Sklej klipy
         final_clip = concatenate_videoclips(clips, method="chain")
         
+        # Sprawdź długość finalnego wideo
+        video_duration = final_clip.duration
+        print(f"Długość finalnego wideo: {video_duration:.2f} sekund")
+        if video_duration < audio_duration:
+            print(f"[WARNING] Wideo ({video_duration:.2f}s) krótsze niż audio ({audio_duration:.2f}s), dostosowuję audio")
+            audio_clip = AudioFileClip(audio_path).subclip(0, video_duration)
+        else:
+            audio_clip = AudioFileClip(audio_path)
+        
         # Dodaj muzykę
-        audio_clip = AudioFileClip(audio_path)
         final_clip = final_clip.set_audio(audio_clip)
         
         # Zapisz tymczasowy plik wideo
@@ -353,14 +369,11 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
         # Dodaj tekst za pomocą FFmpeg
         output_path = os.path.join(output_folder, f"ttFinalVideo_{datetime.now().strftime('%Y%m%d_%H%M%S')}.mp4")
         if text:
-            # Walidacja tekstu w backendzie
+            # Walidacja tekstu i podział na fragmenty
             text_fragments = [f.strip() for f in text.split("/")]
-            for fragment in text_fragments:
-                if fragment and len(fragment.split()) > 20:
-                    print(f"[WARNING] Fragment '{fragment}' zawiera więcej niż 20 słów")
-            
-            fragment_count = len([f for f in text_fragments if f]) or 1
-            fragment_duration = audio_duration / fragment_count if fragment_count > 0 else audio_duration
+            non_empty_fragments = [f for f in text_fragments if f]
+            fragment_count = len(non_empty_fragments) or 1
+            fragment_duration = video_duration / fragment_count if fragment_count > 0 else video_duration
             
             drawtext_filters = []
             current_time = 0
@@ -368,44 +381,64 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
                 if not fragment:
                     current_time += fragment_duration
                     continue
-                fragment = fragment.replace("'", "''").replace(":", "\\:").replace("%", "\\%")
+                
+                # Sprawdź liczbę słów i podziel na linie po 5 słów
+                word_count = len(fragment.split())
+                if word_count > 20:
+                    print(f"[WARNING] Fragment '{fragment}' zawiera {word_count} słów, więcej niż limit 20")
+                
+                # Podziel tekst na linie
+                formatted_text = split_text_to_lines(fragment, max_words_per_line=5)
+                print(f"Formatowany tekst dla fragmentu: {formatted_text}")
+                
+                # Escapowanie znaków specjalnych dla FFmpeg
+                formatted_text = formatted_text.replace("'", "''").replace(":", "\\:").replace("%", "\\%").replace(",", "\\,").replace("\n", "\\n")
+                
+                # Stylizacja czcionki
                 drawtext = (
-                    f"drawtext=text='{fragment}':"
-                    f"font='{font}':"
+                    f"drawtext=text='{formatted_text}':"
+                    f"font={font}:"
                     f"fontsize={font_size}:"
-                    f"fontcolor=white:"
+                    f"fontcolor={font_color}:"
+                    f"shadowcolor=black:"
+                    f"shadowx=4:shadowy=4:"
                     f"box=1:"
-                    f"boxcolor=black@0.5:"
-                    f"boxborderw=5:"
+                    f"boxcolor=black@0.8:"
+                    f"boxborderw=15:"
                     f"x=(w-text_w)/2:"
                     f"y=(h*2/3):"
                     f"enable='between(t,{current_time},{current_time + fragment_duration})'"
                 )
                 drawtext_filters.append(drawtext)
+                print(f"Dodano filtr drawtext: {drawtext}")
                 current_time += fragment_duration
             
             filter_complex = ",".join(drawtext_filters) if drawtext_filters else "null"
             print(f"Filtry tekstowe: {filter_complex}")
             
-            (
-                ffmpeg.input(temp_output)
-                .output(
-                    output_path,
-                    vf=filter_complex,
-                    **{
-                        'c:v': 'libx264',
-                        'preset': 'fast',
-                        'crf': '23',
-                        'r': 60,
-                        'pix_fmt': 'yuv420p',
-                        'c:a': 'aac',
-                        'b:a': '192k',
-                        'movflags': '+faststart'
-                    }
+            try:
+                (
+                    ffmpeg.input(temp_output)
+                    .output(
+                        output_path,
+                        vf=filter_complex,
+                        **{
+                            'c:v': 'libx264',
+                            'preset': 'fast',
+                            'crf': '23',
+                            'r': 60,
+                            'pix_fmt': 'yuv420p',
+                            'c:a': 'aac',
+                            'b:a': '192k',
+                            'movflags': '+faststart'
+                        }
+                    )
+                    .overwrite_output()
+                    .run()
                 )
-                .overwrite_output()
-                .run()
-            )
+            except ffmpeg.Error as e:
+                print(f"Błąd FFmpeg przy dodawaniu tekstu: {e.stderr.decode() if e.stderr else str(e)}")
+                raise
         else:
             (
                 ffmpeg.input(temp_output)
@@ -420,12 +453,20 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
                 .run()
             )
         
-        try:
-            if os.path.exists(temp_output):
-                os.remove(temp_output)
-                print(f"Usunięto tymczasowy plik: {temp_output}")
-        except Exception as e:
-            print(f"Uwaga: Nie udało się usunąć pliku tymczasowego: {temp_output}")
+        # Próba usunięcia pliku tymczasowego z opóźnieniem
+        max_attempts = 5
+        for attempt in range(1, max_attempts + 1):
+            try:
+                if os.path.exists(temp_output):
+                    os.remove(temp_output)
+                    print(f"Usunięto tymczasowy plik: {temp_output}")
+                    break
+            except Exception as e:
+                print(f"Próba {attempt}/{max_attempts}: Błąd usuwania pliku {temp_output}: {e}")
+                if attempt < max_attempts:
+                    time.sleep(1)  # Czekaj 1 sekundę przed kolejną próbą
+                else:
+                    print(f"Nie udało się usunąć pliku tymczasowego: {temp_output}")
         
         print(f"Gotowe! Zapisano sklejoną wersję do {output_path}")
         
@@ -440,8 +481,9 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Render TikTok video with optional text")
     parser.add_argument("--text", default="", help="Text to overlay, separated by '/'")
-    parser.add_argument("--font", default="Arial", help="Font name (e.g., Arial, Helvetica, Times New Roman)")
-    parser.add_argument("--font-size", default="48", help="Font size in pixels")
+    parser.add_argument("--font", default="Impact", help="Font name (e.g., Impact, Arial Black, Verdana)")
+    parser.add_argument("--font-size", default="60", help="Font size in pixels")
+    parser.add_argument("--font-color", default="#FFFF00", help="Font color in hex (e.g., #FFFF00)")
     args = parser.parse_args()
 
     input_folder = "videos"
@@ -503,5 +545,6 @@ if __name__ == "__main__":
         final_output_folder,
         text=args.text,
         font=args.font,
-        font_size=int(args.font_size)
+        font_size=int(args.font_size),
+        font_color=args.font_color
     )

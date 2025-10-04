@@ -2,6 +2,9 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <title>Odtwarzacz Muzyki i Wideo</title>
 <style>
     body { font-family: Arial, sans-serif; max-width: 1000px; margin: 0 auto; padding: 20px; background: #f4f4f4; }
@@ -104,16 +107,37 @@
     <div style="margin-top: 10px;">
         <label for="font-select">Czcionka:</label>
         <select id="font-select">
-            <option value="Arial">Arial</option>
-            <option value="Helvetica">Helvetica</option>
+            <option value="Impact" selected>Impact</option>
+             <option value="Luckiest Guy">Luckiest Guy</option>
+            <option value="Anton">Anton</option>
+            <option value="Comic Neue Bold">Comic Neue Bold</option>
+            <option value="Arial Black">Arial Black</option>
+            <option value="Verdana">Verdana</option>
+            <option value="Georgia">Georgia</option>
+            <option value="Courier New">Courier New</option>
+            <option value="Comic Sans MS">Comic Sans MS</option>
             <option value="Times New Roman">Times New Roman</option>
+            <option value="Trebuchet MS">Trebuchet MS</option>
+            <option value="Helvetica">Helvetica</option>
         </select>
         <label for="font-size-select">Rozmiar czcionki:</label>
         <select id="font-size-select">
             <option value="24">24px</option>
             <option value="36">36px</option>
-            <option value="48" selected>48px</option>
-            <option value="60">60px</option>
+            <option value="48">48px</option>
+            <option value="60" selected>60px</option>
+            <option value="72">72px</option>
+            <option value="84">84px</option>
+            <option value="96">96px</option>
+        </select>
+        <label for="font-color-select">Kolor tekstu:</label>
+        <select id="font-color-select">
+            <option value="#FFFF00" selected>Neonowy żółty</option>
+            <option value="#FF0000">Czerwony</option>
+            <option value="#00FF00">Zielony</option>
+            <option value="#0000FF">Niebieski</option>
+            <option value="#FF69B4">Różowy</option>
+            <option value="#FFFFFF">Biały</option>
         </select>
     </div>
     <button class="generate-tiktok-btn" id="generate-tiktok-btn">🎬 Generuj TikToka</button>
@@ -208,18 +232,23 @@ const downloadLink = document.getElementById("download-link");
 const tiktokTextInput = document.getElementById("tiktok-text");
 const fontSelect = document.getElementById("font-select");
 const fontSizeSelect = document.getElementById("font-size-select");
+const fontColorSelect = document.getElementById("font-color-select");
 
 function validateTikTokText() {
     const text = tiktokTextInput.value.trim();
     if (!text) return true;
 
     const fragments = text.split("/").map(fragment => fragment.trim());
-    for (const fragment of fragments) {
-        const wordCount = fragment.split(/\s+/).filter(word => word.length > 0).length;
-        if (wordCount > 20) {
-            alert("Każdy fragment tekstu (oddzielony '/') może zawierać maksymalnie 20 słów. Dodaj '/' aby podzielić tekst.");
-            return false;
+    let warningMessage = "";
+    fragments.forEach((fragment, index) => {
+        const words = fragment.split(/\s+/).filter(word => word.length > 0);
+        if (words.length > 20) {
+            warningMessage += `Fragment ${index + 1} ma ${words.length} słów (maks. 20). Zostanie podzielony na linie po 5 słów.\n`;
         }
+    });
+
+    if (warningMessage) {
+        alert(warningMessage);
     }
     return true;
 }
@@ -236,7 +265,8 @@ generateTikTokBtn.addEventListener("click", () => {
     const queryParams = new URLSearchParams({
         text: tiktokTextInput.value.trim(),
         font: fontSelect.value,
-        fontSize: fontSizeSelect.value
+        fontSize: fontSizeSelect.value,
+        fontColor: fontColorSelect.value
     });
     evtSource = new EventSource(`/render?${queryParams.toString()}`);
     
@@ -275,6 +305,7 @@ generateTikTokBtn.addEventListener("click", () => {
     };
 });
 
+// Reszta kodu JavaScript pozostaje bez zmian
 cancelTikTokBtn.addEventListener("click", async () => {
     try {
         const response = await fetch("/cancel_render", {
