@@ -336,6 +336,24 @@ def add_to_music():
     except Exception as e:
         print(f"Błąd kopiowania pliku {filename}: {str(e)}")
         return jsonify({"error": f"Błąd kopiowania pliku: {str(e)}"}), 500
+@app.route("/remove_from_music", methods=["POST"])
+def remove_from_music():
+    data = request.get_json()
+    if not data or "filename" not in data:
+        return jsonify({"error": "Brak nazwy pliku"}), 400
 
+    filename = data["filename"]
+    file_path = os.path.join(UPLOAD_FOLDER, filename)
+
+    if not os.path.exists(file_path):
+        return jsonify({"message": f"Plik {filename} nie istnieje w folderze music"}), 200
+
+    try:
+        os.remove(file_path)
+        print(f"Usunięto plik z music/: {file_path}")
+        return jsonify({"message": f"Plik {filename} usunięto z folderu music"})
+    except Exception as e:
+        print(f"Błąd przy usuwaniu pliku {filename} z folderu music: {str(e)}")
+        return jsonify({"error": f"Błąd przy usuwaniu pliku: {str(e)}"}), 500
 if __name__ == "__main__":
     app.run(debug=True)

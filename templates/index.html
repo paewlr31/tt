@@ -440,7 +440,37 @@ async function removeTikTokVideo(index) {
     videoFiles = videoFiles.filter(file => file !== video.src);
     renderTikTokVideos();
 }
-removeTikTokBtn.onclick = () => {
+removeTikTokBtn.onclick = async () => {
+    if (tiktokTrackId) {
+        const track = playlist.find(t => t.id === tiktokTrackId);
+        if (track) {
+            const filename = track.src.split("/").pop(); // Pobieramy nazwę pliku ze ścieżki
+            try {
+                const response = await fetch("/remove_from_music", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        filename: filename
+                    })
+                });
+
+                if (response.ok) {
+                    const data = await response.json();
+                    console.log(data.message); // np. "Plik song.mp3 usunięto z folderu music"
+                } else {
+                    const error = await response.json();
+                    console.error("Błąd usuwania pliku z folderu music:", error);
+                    alert("Błąd przy usuwaniu pliku: " + (error.error || "Nieznany błąd"));
+                }
+            } catch (error) {
+                console.error("Błąd sieci przy usuwaniu pliku:", error);
+                alert("Błąd sieci przy usuwaniu pliku: " + error.message);
+            }
+        }
+    }
+
     tiktokTrackId = null;
     tiktokTrack.textContent = "";
     removeTikTokBtn.style.display = "none";
