@@ -323,23 +323,45 @@ def download_result():
     return send_file(temp_file, as_attachment=True, download_name="TikTok_Final.mp4")
 @app.route("/clear", methods=["POST"])
 def clear():
+    folders_to_clear = [
+        UPLOAD_FOLDER,  # music
+        RESIZED_VIDEOS_FOLDER,  # resizedVideos
+        THUMBNAIL_FOLDER,  # static/thumbnails
+        TT_FINAL_VIDEO_FOLDER,  # ttFinalVideo
+        VIDEO_FOLDER  # videos
+    ]
+    failed_files = []
+
     try:
-        for file in os.listdir(UPLOAD_FOLDER):
-            file_path = os.path.join(UPLOAD_FOLDER, file)
-            if os.path.isfile(file_path):
-                os.unlink(file_path)
-                print(f"Usunięto plik audio: {file_path}")
-        for file in os.listdir(VIDEO_FOLDER):
-            file_path = os.path.join(VIDEO_FOLDER, file)
-            if os.path.isfile(file_path):
-                os.unlink(file_path)
-                print(f"Usunięto plik wideo: {file_path}")
-        for file in os.listdir(THUMBNAIL_FOLDER):
-            file_path = os.path.join(THUMBNAIL_FOLDER, file)
-            if os.path.isfile(file_path):
-                os.unlink(file_path)
-                print(f"Usunięto miniaturkę: {file_path}")
-        return jsonify({"message": "Foldery music, videos i thumbnails wyczyszczone!"})
+        for folder in folders_to_clear:
+            if os.path.exists(folder):
+                for file in os.listdir(folder):
+                    file_path = os.path.join(folder, file)
+                    if os.path.isfile(file_path):
+                        for attempt in range(3):  # Próbuj 3 razy
+                            try:
+                                os.unlink(file_path)
+                                print(f"Usunięto plik z {folder}: {file_path}")
+                                break
+                            except PermissionError as e:
+                                print(f"Próba {attempt + 1}/3: Błąd usuwania pliku {file_path}: {str(e)}")
+                                time.sleep(0.5)  # Czekaj 0.5 sekundy przed ponowną próbą
+                                if attempt == 2:
+                                    failed_files.append(file_path)
+                            except Exception as e:
+                                print(f"Próba {attempt + 1}/3: Inny błąd przy usuwaniu pliku {file_path}: {str(e)}")
+                                failed_files.append(file_path)
+                                break
+            else:
+                print(f"Folder {folder} nie istnieje, pomijam czyszczenie")
+
+        if failed_files:
+            return jsonify({
+                "error": "Nie udało się usunąć niektórych plików",
+                "failed_files": failed_files
+            }), 500
+        return jsonify({"message": "Foldery music, resizedVideos, thumbnails, ttFinalVideo i videos wyczyszczone!"})
+
     except Exception as e:
         print(f"Błąd podczas czyszczenia: {str(e)}")
         return jsonify({"error": f"Błąd podczas czyszczenia: {str(e)}"}), 500

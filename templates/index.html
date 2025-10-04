@@ -534,22 +534,33 @@ removeTikTokBtn.onclick = async () => {
 };
 
 clearServerBtn.onclick = async () => {
-    if (confirm("Czy na pewno chcesz wyczyścić wszystkie przesłane pliki na serwerze?")) {
+    if (confirm("Czy na pewno chcesz wyczyścić wszystkie przesłane pliki na serwerze? (Utwory użytkownika pozostaną w folderze myMusic)")) {
         try {
             const response = await fetch("/clear", {
                 method: "POST"
             });
             if (response.ok) {
-                alert("Serwer wyczyszczony!");
-                playlist = playlist.filter(track => !track.my);
+                const data = await response.json();
+                alert(data.message); // np. "Foldery music, resizedVideos, thumbnails, ttFinalVideo i videos wyczyszczone!"
+                
+                // Czyszczenie stanu frontendu
                 tiktokVideos = [];
                 videoFiles = [];
                 tiktokTrackId = null;
                 tiktokTrack.textContent = "";
                 removeTikTokBtn.style.display = "none";
-                renderTikTokVideos();
-                await loadServerPlaylist();
+                tiktokBox.style.display = "none";
+                generateTikTokBtn.style.display = "none";
+                downloadLink.style.display = "none";
+                logs.innerHTML = "<strong>Logi:</strong><br>";
+                fileInfo.textContent = "Nie wybrano pliku";
+
+                // Odświeżanie playlist
+                await loadServerPlaylist(); // Ładuje utwory z slajtMusic
+                await loadMyMusic(); // Ładuje utwory z myMusic
+                await loadServerVideoPlaylist(); // Ładuje playlistę wideo
                 renderPlaylists();
+                renderTikTokVideos();
             } else {
                 const error = await response.json();
                 console.error("Błąd czyszczenia serwera:", error);
