@@ -9,11 +9,15 @@ from flask import Flask, after_this_request, render_template, request, jsonify, 
 app = Flask(__name__)
 
 UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), "music")
+MY_MUSIC_FOLDER = os.path.join(os.path.dirname(__file__), "myMusic")
 VIDEO_FOLDER = os.path.join(os.path.dirname(__file__), "videos")
 THUMBNAIL_FOLDER = os.path.join(os.path.dirname(__file__), "static/thumbnails")
+
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+os.makedirs(MY_MUSIC_FOLDER, exist_ok=True)
 os.makedirs(VIDEO_FOLDER, exist_ok=True)
 os.makedirs(THUMBNAIL_FOLDER, exist_ok=True)
+
 
 def sanitize_filename(filename):
     """Normalizuje nazwę pliku i dodaje unikalny znacznik, jeśli plik istnieje."""
@@ -58,16 +62,42 @@ def upload():
         return jsonify({"error": "Nie wybrano pliku"}), 400
     if not file.mimetype.startswith("audio/"):
         return jsonify({"error": "Plik musi być audio (mp3, wav, ogg)"}), 400
-    
+
     safe_filename = sanitize_filename(file.filename)
-    save_path = os.path.join(UPLOAD_FOLDER, safe_filename)
+
+    # Ścieżki zapisu
+    music_path = os.path.join(UPLOAD_FOLDER, safe_filename)
+    my_music_path = os.path.join(MY_MUSIC_FOLDER, safe_filename)
+
+    # Usunięcie poprzedniego pliku z folderu "music" (zawsze tylko jeden)
     try:
-        file.save(save_path)
-        print(f"Zapisano plik audio: {save_path}")
-        return jsonify({"path": f"/music/{safe_filename}", "original_name": file.filename})
+        for f in os.listdir(UPLOAD_FOLDER):
+            os.remove(os.path.join(UPLOAD_FOLDER, f))
+            print(f"Usunięto poprzedni plik z music/: {f}")
+    except Exception as e:
+        print(f"Błąd przy czyszczeniu folderu music/: {e}")
+
+    try:
+        # Zapis do folderu "music"
+        file.stream.seek(0)  # upewniamy się, że zapis zaczyna od początku
+        file.save(music_path)
+        print(f"Zapisano plik do music/: {music_path}")
+
+        # Zapis kopii do folderu "myMusic"
+        file.stream.seek(0)  # ponownie ustawiamy wskaźnik pliku
+        file.save(my_music_path)
+        print(f"Zapisano kopię pliku do myMusic/: {my_music_path}")
+
+        return jsonify({
+            "path": f"/music/{safe_filename}",
+            "original_name": file.filename,
+            "my_music_path": f"/myMusic/{safe_filename}"
+        })
+
     except Exception as e:
         print(f"Błąd zapisu pliku audio: {str(e)}")
         return jsonify({"error": f"Błąd zapisu pliku: {str(e)}"}), 500
+
 
 @app.route("/upload_video", methods=["POST"])
 def upload_video():
@@ -236,6 +266,34 @@ def clear():
     except Exception as e:
         print(f"Błąd podczas czyszczenia: {str(e)}")
         return jsonify({"error": f"Błąd podczas czyszczenia: {str(e)}"}), 500
+@app.route("/slajtMusic/<path:filename>")
+def serve_slajt_music(filename):
+    music_dir = os.path.join(os.getcwd(), "slajtMusic")
+    print(f"Żądanie pliku audio (slajtMusic): {filename}")
+    return send_from_directory(music_dir, filename)
+
+
+@app.route("/slajtMusic")
+def get_slajt_music_list():
+    music_dir = "slajtMusic"
+    files = [f for f in os.listdir(music_dir) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
+    print(f"Lista utworów z slajtMusic: {files}")
+    return jsonify(files)
+@app.route("/myMusic/<path:filename>")
+def serve_my_music(filename):
+    music_dir = os.path.join(os.getcwd(), "myMusic")
+    print(f"Żądanie pliku audio (myMusic): {filename}")
+    return send_from_directory(music_dir, filename)
+@app.route("/myMusic")
+def get_my_music_list():
+    try:
+        files = [f for f in os.listdir(MY_MUSIC_FOLDER) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
+        print(f"Lista utworów z myMusic/: {files}")
+        return jsonify(files)
+    except Exception as e:
+        print(f"Błąd ładowania listy myMusic/: {str(e)}")
+        return jsonify({"error": f"Błąd ładowania listy myMusic/: {str(e)}"}), 500
+
 
 if __name__ == "__main__":
     app.run(debug=True)

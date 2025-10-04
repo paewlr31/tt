@@ -139,12 +139,7 @@
 </div>
 
 <script>
-let playlist = [
-    {id:1,title:"Let It Be",author:"The Beatles",src:"https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3",playCount:0,addedDate:new Date(2023,0,1),my:false},
-    {id:2,title:"Bohemian Rhapsody",author:"Queen",src:"https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3",playCount:0,addedDate:new Date(2023,0,2),my:false},
-    {id:3,title:"Hotel California",author:"Eagles",src:"https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3",playCount:0,addedDate:new Date(2023,0,3),my:false}
-];
-
+let playlist = [];
 let tiktokVideos = [];
 let videoFiles = [];
 
@@ -594,31 +589,31 @@ sortByPlaysBtn.onclick = () => changeSorting("plays");
 
 async function loadServerPlaylist() {
     try {
-        const response = await fetch("/playlist");
+        const response = await fetch("/slajtMusic");
         if (!response.ok) {
-            console.error("Błąd ładowania playlisty z serwera:", response.status);
+            console.error("Błąd ładowania playlisty z folderu slajtMusic:", response.status);
             return;
         }
         const files = await response.json();
-        playlist = playlist.filter(track => !track.src.startsWith("/music/") || track.my);
+        playlist = [];
+
         files.forEach(file => {
-            if (!playlist.some(track => track.src === `/music/${file}`)) {
-                playlist.unshift({
-                    id: Date.now() + Math.random(),
-                    title: file.replace(/\.[^/.]+$/, ""),
-                    author: "Nieznany",
-                    src: `/music/${file}`,
-                    playCount: 0,
-                    addedDate: new Date(),
-                    my: false
-                });
-            }
+            playlist.push({
+                id: Date.now() + Math.random(),
+                title: file.replace(/\.[^/.]+$/, ""),
+                author: "Nieznany",
+                src: `/slajtMusic/${file}`,
+                playCount: 0,
+                addedDate: new Date(),
+                my: false
+            });
         });
         renderPlaylists();
     } catch (error) {
         console.error("Błąd ładowania playlisty:", error);
     }
 }
+
 
 async function loadServerVideoPlaylist() {
     try {
@@ -635,10 +630,37 @@ async function loadServerVideoPlaylist() {
         console.error("Błąd ładowania playlisty wideo:", error);
     }
 }
+async function loadMyMusic() {
+    try {
+        const response = await fetch("/myMusic");
+        if (!response.ok) {
+            console.error("Błąd ładowania myMusic:", response.status);
+            return;
+        }
+        const files = await response.json();
+        files.forEach(file => {
+            playlist.push({
+                id: Date.now() + Math.random(),
+                title: file.replace(/\.[^/.]+$/, ""),
+                author: "Ja",
+                src: `/myMusic/${file}`,
+                playCount: 0,
+                addedDate: new Date(),
+                my: true
+            });
+        });
+        renderPlaylists();
+    } catch (error) {
+        console.error("Błąd ładowania myMusic:", error);
+    }
+}
 
-loadServerPlaylist();
-loadServerVideoPlaylist();
-renderPlaylists();
+window.addEventListener("DOMContentLoaded", () => {
+    loadServerPlaylist();
+    loadMyMusic();
+    loadServerVideoPlaylist();
+});
+
 </script>
 </body>
 </html>

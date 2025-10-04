@@ -4,6 +4,8 @@ music/
 ttFinalVideo/
 resizedVideos/
 static/
+slajtMusic/
+myMusic/
 
 # Ignoruj konkretne duże pliki
 input.mp4
