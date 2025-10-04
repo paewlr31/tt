@@ -4,6 +4,7 @@ import ffmpeg
 from datetime import datetime
 import subprocess
 import glob
+import shutil
 from flask import Flask, after_this_request, render_template, request, jsonify, send_from_directory, Response, send_file
 
 app = Flask(__name__)
@@ -293,7 +294,48 @@ def get_my_music_list():
     except Exception as e:
         print(f"Błąd ładowania listy myMusic/: {str(e)}")
         return jsonify({"error": f"Błąd ładowania listy myMusic/: {str(e)}"}), 500
+@app.route("/add_to_music", methods=["POST"])
+def add_to_music():
+    data = request.get_json()
+    if not data or "filename" not in data or "source_path" not in data:
+        return jsonify({"error": "Brak wymaganych danych: filename i source_path"}), 400
 
+    filename = data["filename"]
+    source_path = data["source_path"]
+
+    # Określamy folder źródłowy na podstawie source_path
+    if source_path.startswith("/slajtMusic/"):
+        source_dir = os.path.join(os.getcwd(), "slajtMusic")
+    elif source_path.startswith("/myMusic/"):
+        source_dir = os.path.join(os.getcwd(), "myMusic")
+    else:
+        return jsonify({"error": "Nieprawidłowa ścieżka źródłowa"}), 400
+
+    # Ścieżka źródłowa pliku
+    source_file = os.path.join(source_dir, filename)
+    if not os.path.exists(source_file):
+        return jsonify({"error": f"Plik {filename} nie istnieje w folderze źródłowym"}), 404
+
+    # Usunięcie wszystkich plików z folderu music
+    try:
+        for f in os.listdir(UPLOAD_FOLDER):
+            file_path = os.path.join(UPLOAD_FOLDER, f)
+            if os.path.isfile(file_path):
+                os.remove(file_path)
+                print(f"Usunięto poprzedni plik z music/: {f}")
+    except Exception as e:
+        print(f"Błąd przy czyszczeniu folderu music/: {e}")
+        return jsonify({"error": f"Błąd przy czyszczeniu folderu music: {str(e)}"}), 500
+
+    # Kopiowanie pliku do folderu music
+    destination_path = os.path.join(UPLOAD_FOLDER, filename)
+    try:
+        shutil.copy2(source_file, destination_path)
+        print(f"Skopiowano plik do music/: {destination_path}")
+        return jsonify({"message": f"Plik {filename} dodano do folderu music", "path": f"/music/{filename}"})
+    except Exception as e:
+        print(f"Błąd kopiowania pliku {filename}: {str(e)}")
+        return jsonify({"error": f"Błąd kopiowania pliku: {str(e)}"}), 500
 
 if __name__ == "__main__":
     app.run(debug=True)

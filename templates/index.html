@@ -326,14 +326,43 @@ function changeSorting(type) {
     renderPlaylists();
 }
 
-function addToTikTok(id) {
+async function addToTikTok(id) {
     const track = playlist.find(t => t.id === id);
     if (!track) return;
-    tiktokTrackId = id;
-    tiktokTrack.textContent = `${track.title} - ${track.author}`;
-    removeTikTokBtn.style.display = "inline-block";
-    tiktokBox.style.display = "block";
-    updateGenerateTikTokButton();
+
+    // Przygotowanie danych do wysłania
+    const filename = track.src.split("/").pop(); // Pobieramy nazwę pliku ze ścieżki
+    const source_path = track.src; // Pełna ścieżka, np. /slajtMusic/song.mp3 lub /myMusic/song.mp3
+
+    try {
+        const response = await fetch("/add_to_music", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                filename: filename,
+                source_path: source_path
+            })
+        });
+
+        if (response.ok) {
+            const data = await response.json();
+            console.log(data.message); // np. "Plik song.mp3 dodano do folderu music"
+            tiktokTrackId = id;
+            tiktokTrack.textContent = `${track.title} - ${track.author}`;
+            removeTikTokBtn.style.display = "inline-block";
+            tiktokBox.style.display = "block";
+            updateGenerateTikTokButton();
+        } else {
+            const error = await response.json();
+            console.error("Błąd dodawania do folderu music:", error);
+            alert("Błąd przy dodawaniu utworu do TikToka: " + (error.error || "Nieznany błąd"));
+        }
+    } catch (error) {
+        console.error("Błąd sieci:", error);
+        alert("Błąd sieci podczas dodawania utworu do TikToka: " + error.message);
+    }
 }
 
 function renderTikTokVideos() {
@@ -474,12 +503,11 @@ fileInput.onchange = async (e) => {
         const duration = tempAudio.duration;
         if (duration > 60) {
             alert(`Plik jest za długi (${Math.round(duration)}s). Maksymalna długość to 60 sekund.`);
-            fileInput.value = ""; // czyścimy wybór
+            fileInput.value = "";
             fileInfo.textContent = "Nie wybrano pliku (za długi)";
             return;
         }
 
-        // jeśli plik OK -> normalny upload
         fileInfo.textContent = "Wybrano: " + file.name;
 
         const formData = new FormData();
@@ -493,25 +521,53 @@ fileInput.onchange = async (e) => {
 
             if (response.ok) {
                 const data = await response.json();
-                console.log("Dodano utwór, ścieżka:", data.path);
+                console.log("Dodano utwór, ścieżka:", data.my_music_path);
                 const newTrack = {
                     id: Date.now(),
                     title: file.name.replace(/\.[^/.]+$/, ""),
                     author: "Ja",
-                    src: data.path,
+                    src: data.my_music_path, // Używamy ścieżki z myMusic
                     playCount: 0,
                     addedDate: new Date(),
                     my: true
                 };
+                playlist = playlist.filter(track => !track.my || track.src !== data.my_music_path); // Usuwamy duplikaty
                 playlist.unshift(newTrack);
 
-                // Automatyczne dodanie do TikToka
+                // Automatyczne dodanie do TikToka (kopiowanie do folderu music)
                 tiktokTrackId = newTrack.id;
                 tiktokTrack.textContent = `${newTrack.title} - ${newTrack.author}`;
                 removeTikTokBtn.style.display = "inline-block";
                 tiktokBox.style.display = "block";
                 updateGenerateTikTokButton();
                 renderPlaylists();
+
+                // Wywołujemy endpoint /add_to_music, aby skopiować plik do folderu music
+                const filename = data.my_music_path.split("/").pop();
+                const source_path = data.my_music_path;
+                try {
+                    const addResponse = await fetch("/add_to_music", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify({
+                            filename: filename,
+                            source_path: source_path
+                        })
+                    });
+                    if (addResponse.ok) {
+                        const addData = await addResponse.json();
+                        console.log(addData.message);
+                    } else {
+                        const error = await addResponse.json();
+                        console.error("Błąd kopiowania do folderu music:", error);
+                        alert("Błąd przy kopiowaniu utworu do folderu music: " + (error.error || "Nieznany błąd"));
+                    }
+                } catch (error) {
+                    console.error("Błąd sieci przy kopiowaniu do folderu music:", error);
+                    alert("Błąd sieci przy kopiowaniu utworu: " + error.message);
+                }
             } else {
                 const error = await response.json();
                 console.error("Błąd wysyłania pliku:", error);
