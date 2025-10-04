@@ -246,7 +246,17 @@ function renderRow(track, container) {
     tikTokBtn.textContent = "Dodaj do TikToka";
     tikTokBtn.className = "tiktok-btn";
     tikTokBtn.onclick = () => addToTikTok(track.id);
-    action.append(playBtn, " ", tikTokBtn, ` (${track.playCount}x)`);
+
+    // Dodajemy przycisk "Usuń" tylko dla utworów z my: true
+    if (track.my) {
+        const removeBtn = document.createElement("button");
+        removeBtn.textContent = "Usuń";
+        removeBtn.className = "remove-btn";
+        removeBtn.onclick = () => removeTrack(track.id);
+        action.append(playBtn, " ", tikTokBtn, " ", removeBtn, ` (${track.playCount}x)`);
+    } else {
+        action.append(playBtn, " ", tikTokBtn, ` (${track.playCount}x)`);
+    }
     row.appendChild(action);
     container.appendChild(row);
 }
@@ -324,6 +334,51 @@ function changeSorting(type) {
     sortByAddedBtn.classList.toggle("active", type === "added");
     sortByPlaysBtn.classList.toggle("active", type === "plays");
     renderPlaylists();
+}
+
+async function removeTrack(id) {
+    const track = playlist.find(t => t.id === id);
+    if (!track || !track.my) return; // Upewniamy się, że usuwamy tylko utwory z my: true
+
+    const filename = track.src.split("/").pop(); // Pobieramy nazwę pliku
+    try {
+        const response = await fetch("/remove_from_my_music", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                filename: filename
+            })
+        });
+
+        if (response.ok) {
+            const data = await response.json();
+            console.log(data.message); // np. "Plik song.mp3 usunięto z folderu myMusic"
+            
+            // Usuwamy utwór z playlisty
+            playlist = playlist.filter(t => t.id !== id);
+
+            // Jeśli usuwany utwór jest wybrany w TikToku, czyścimy sekcję TikToka
+            if (tiktokTrackId === id) {
+                tiktokTrackId = null;
+                tiktokTrack.textContent = "";
+                removeTikTokBtn.style.display = "none";
+                tiktokBox.style.display = tiktokVideos.length ? "block" : "none";
+                updateGenerateTikTokButton();
+            }
+
+            // Odświeżamy playlisty
+            renderPlaylists();
+        } else {
+            const error = await response.json();
+            console.error("Błąd usuwania pliku z folderu myMusic:", error);
+            alert("Błąd przy usuwaniu utworu: " + (error.error || "Nieznany błąd"));
+        }
+    } catch (error) {
+        console.error("Błąd sieci przy usuwaniu pliku:", error);
+        alert("Błąd sieci przy usuwaniu utworu: " + error.message);
+    }
 }
 
 async function addToTikTok(id) {

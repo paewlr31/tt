@@ -355,5 +355,25 @@ def remove_from_music():
     except Exception as e:
         print(f"Błąd przy usuwaniu pliku {filename} z folderu music: {str(e)}")
         return jsonify({"error": f"Błąd przy usuwaniu pliku: {str(e)}"}), 500
+    
+@app.route("/remove_from_my_music", methods=["POST"])
+def remove_from_my_music():
+    data = request.get_json()
+    if not data or "filename" not in data:
+        return jsonify({"error": "Brak nazwy pliku"}), 400
+
+    filename = data["filename"]
+    file_path = os.path.join(MY_MUSIC_FOLDER, filename)
+
+    if not os.path.exists(file_path):
+        return jsonify({"message": f"Plik {filename} nie istnieje w folderze myMusic"}), 200
+
+    try:
+        os.remove(file_path)
+        print(f"Usunięto plik z myMusic/: {file_path}")
+        return jsonify({"message": f"Plik {filename} usunięto z folderu myMusic"})
+    except Exception as e:
+        print(f"Błąd przy usuwaniu pliku {filename} z folderu myMusic: {str(e)}")
+        return jsonify({"error": f"Błąd przy usuwaniu pliku: {str(e)}"}), 500
 if __name__ == "__main__":
     app.run(debug=True)
