@@ -8,6 +8,7 @@ import shutil
 import time
 import tempfile
 import psutil
+import signal
 from flask import Flask, after_this_request, render_template, request, jsonify, send_from_directory, Response, send_file
 
 app = Flask(__name__)
@@ -25,6 +26,25 @@ os.makedirs(MY_MUSIC_FOLDER, exist_ok=True)
 os.makedirs(VIDEO_FOLDER, exist_ok=True)
 os.makedirs(THUMBNAIL_FOLDER, exist_ok=True)
 
+# Przechowujemy proces renderowania
+render_process = None
+
+def terminate_ffmpeg_processes():
+    """Zamyka wszystkie procesy FFmpeg działające w systemie."""
+    try:
+        for proc in psutil.process_iter(['name', 'cmdline']):
+            if proc.info['name'].lower() in ['ffmpeg.exe', 'ffmpeg'] and proc.is_running():
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+                    print(f"Zakończono proces FFmpeg: PID {proc.pid}, cmdline: {' '.join(proc.info['cmdline'])}")
+                except psutil.TimeoutExpired:
+                    proc.kill()
+                    print(f"Siłowe zakończenie FFmpeg: PID {proc.pid}")
+                except Exception as e:
+                    print(f"Błąd przy zamykaniu FFmpeg PID {proc.pid}: {str(e)}")
+    except Exception as e:
+        print(f"Błąd ogólny przy zamykaniu procesów FFmpeg: {str(e)}")
 
 def sanitize_filename(filename):
     """Normalizuje nazwę pliku i dodaje unikalny znacznik, jeśli plik istnieje."""
@@ -32,7 +52,6 @@ def sanitize_filename(filename):
     safe_name = re.sub(r'[^a-zA-Z0-9]', '_', name).strip('_')
     base_name = safe_name
     counter = 1
-    # Sprawdzamy odpowiedni folder w zależności od rozszerzenia
     folder = VIDEO_FOLDER if ext.lower() in ['.mp4', '.avi', '.webm', '.mov'] else UPLOAD_FOLDER
     save_path = os.path.join(folder, safe_name + ext.lower())
     while os.path.exists(save_path):
@@ -44,7 +63,7 @@ def sanitize_filename(filename):
 def generate_thumbnail(video_path, thumbnail_path):
     """Generuje miniaturkę dla pliku wideo przy użyciu FFmpeg."""
     try:
-        stream = ffmpeg.input(video_path, ss=0)  # Pierwsza klatka
+        stream = ffmpeg.input(video_path, ss=0)
         stream = ffmpeg.output(stream, thumbnail_path, vframes=1, format='image2', loglevel='error')
         ffmpeg.run(stream)
         print(f"Wygenerowano miniaturkę: {thumbnail_path}")
@@ -55,6 +74,8 @@ def generate_thumbnail(video_path, thumbnail_path):
     except Exception as e:
         print(f"Inny błąd przy generowaniu miniaturki dla {video_path}: {str(e)}")
         return False
+    finally:
+        terminate_ffmpeg_processes()  # Zamykamy procesy FFmpeg po generowaniu miniaturki
 
 @app.route("/")
 def index():
@@ -71,12 +92,9 @@ def upload():
         return jsonify({"error": "Plik musi być audio (mp3, wav, ogg)"}), 400
 
     safe_filename = sanitize_filename(file.filename)
-
-    # Ścieżki zapisu
     music_path = os.path.join(UPLOAD_FOLDER, safe_filename)
     my_music_path = os.path.join(MY_MUSIC_FOLDER, safe_filename)
 
-    # Usunięcie poprzedniego pliku z folderu "music" (zawsze tylko jeden)
     try:
         for f in os.listdir(UPLOAD_FOLDER):
             os.remove(os.path.join(UPLOAD_FOLDER, f))
@@ -85,26 +103,20 @@ def upload():
         print(f"Błąd przy czyszczeniu folderu music/: {e}")
 
     try:
-        # Zapis do folderu "music"
-        file.stream.seek(0)  # upewniamy się, że zapis zaczyna od początku
+        file.stream.seek(0)
         file.save(music_path)
         print(f"Zapisano plik do music/: {music_path}")
-
-        # Zapis kopii do folderu "myMusic"
-        file.stream.seek(0)  # ponownie ustawiamy wskaźnik pliku
+        file.stream.seek(0)
         file.save(my_music_path)
         print(f"Zapisano kopię pliku do myMusic/: {my_music_path}")
-
         return jsonify({
             "path": f"/music/{safe_filename}",
             "original_name": file.filename,
             "my_music_path": f"/myMusic/{safe_filename}"
         })
-
     except Exception as e:
         print(f"Błąd zapisu pliku audio: {str(e)}")
         return jsonify({"error": f"Błąd zapisu pliku: {str(e)}"}), 500
-
 
 @app.route("/upload_video", methods=["POST"])
 def upload_video():
@@ -138,22 +150,21 @@ def remove_thumbnail():
         return jsonify({"error": "Brak nazwy pliku miniaturki"}), 400
     
     filename = data["filename"]
-    video_filename = data.get("video_filename")  # Pobieramy video_filename, jeśli istnieje
+    video_filename = data.get("video_filename")
     thumbnail_path = os.path.join(THUMBNAIL_FOLDER, filename)
     failed_files = []
 
-    # Usuwanie pliku wideo, jeśli podano video_filename
     if video_filename:
         video_path = os.path.join(VIDEO_FOLDER, video_filename)
         if os.path.exists(video_path):
             try:
+                terminate_ffmpeg_processes()  # Zamykamy FFmpeg przed próbą usunięcia
                 os.unlink(video_path)
                 print(f"Usunięto plik wideo: {video_path}")
             except Exception as e:
                 print(f"Nie można usunąć pliku wideo {video_path}: {str(e)}")
                 failed_files.append(video_path)
     
-    # Usuwanie miniaturki
     if os.path.exists(thumbnail_path):
         try:
             os.unlink(thumbnail_path)
@@ -214,66 +225,107 @@ def serve_thumbnail(filename):
     except Exception as e:
         print(f"Błąd serwowania miniaturki {filename}: {str(e)}")
         return jsonify({"error": f"Nie znaleziono miniaturki: {filename}"}), 404
+
 @app.route("/render", methods=["GET"])
 def render_tiktok():
+    global render_process
     def generate_logs():
-        process = subprocess.Popen(
-            ["python", "test.py"],  # odpalamy Twój kod
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            universal_newlines=True
-        )
-        for line in process.stdout:
-            yield f"data: {line.strip()}\n\n"
-        process.wait()
-        yield "data: ✅ Rendering zakończony!\n\n"
-
+        global render_process
+        try:
+            render_process = subprocess.Popen(
+                ["python", "test.py"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                universal_newlines=True,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP  # Tworzy grupę procesów w Windows
+            )
+            print(f"Rozpoczęto proces renderowania o PID: {render_process.pid}")
+            for line in render_process.stdout:
+                yield f"data: {line.strip()}\n\n"
+            render_process.wait()
+            yield "data: ✅ Rendering zakończony!\n\n"
+        except Exception as e:
+            print(f"Błąd podczas renderowania: {str(e)}")
+            yield f"data: Błąd renderowania: {str(e)}\n\n"
+        finally:
+            terminate_ffmpeg_processes()  # Zamykamy FFmpeg po zakończeniu renderowania
+            render_process = None  # Resetujemy po zakończeniu
     return Response(generate_logs(), mimetype="text/event-stream")
+
+@app.route("/cancel_render", methods=["POST"])
+def cancel_render():
+    global render_process
+    try:
+        if render_process and psutil.pid_exists(render_process.pid):
+            try:
+                # Wysyłamy CTRL_BREAK_EVENT do grupy procesów w Windows
+                os.kill(render_process.pid, signal.CTRL_BREAK_EVENT)
+                render_process.terminate()
+                render_process.wait(timeout=3)
+                print(f"Zakończono proces renderowania o PID: {render_process.pid}")
+            except Exception as e:
+                print(f"Błąd przy anulowaniu procesu {render_process.pid}: {str(e)}")
+                # Siłowe zakończenie, jeśli terminate nie działa
+                try:
+                    psutil.Process(render_process.pid).kill()
+                    print(f"Siłowe zakończenie procesu {render_process.pid}")
+                except Exception as e:
+                    print(f"Błąd przy siłowym zakończeniu procesu {render_process.pid}: {str(e)}")
+            finally:
+                terminate_ffmpeg_processes()  # Zamykamy wszystkie procesy FFmpeg
+                render_process = None
+                return jsonify({"message": "Generowanie TikToka anulowano"})
+        else:
+            print("Brak aktywnego procesu renderowania")
+            terminate_ffmpeg_processes()  # Zamykamy FFmpeg na wszelki wypadek
+            return jsonify({"message": "Brak aktywnego procesu renderowania"}), 200
+    except Exception as e:
+        print(f"Błąd ogólny przy anulowaniu: {str(e)}")
+        terminate_ffmpeg_processes()  # Zamykamy FFmpeg w przypadku błędu
+        return jsonify({"error": f"Błąd ogólny: {str(e)}"}), 500
+
 @app.route("/download", methods=["GET"])
 def download_result():
-    # Pobranie ostatnio wygenerowanego pliku .mp4 w folderze ttFinalVideo
     files = glob.glob(os.path.join(TT_FINAL_VIDEO_FOLDER, "*.mp4"))
     if not files:
         return jsonify({"error": "Brak wygenerowanego pliku"}), 404
     
-    latest_file = max(files, key=os.path.getctime)  # Najnowszy plik
-
-    # Tworzymy tymczasową kopię pliku do wysłania
+    latest_file = max(files, key=os.path.getctime)
     temp_dir = tempfile.gettempdir()
     temp_file = os.path.join(temp_dir, f"TikTok_Final_{os.path.basename(latest_file)}")
     shutil.copy2(latest_file, temp_file)
 
     @after_this_request
     def cleanup(response):
-        # Wyciszamy ostrzeżenie Pylance
-        # pylint: disable=unused-variable
         try:
-            # Zakończenie wszystkich procesów test.py
-            for proc in psutil.process_iter(['name']):
+            # Zamykamy procesy test.py i FFmpeg
+            for proc in psutil.process_iter(['name', 'cmdline']):
                 if proc.info['name'].lower() in ['python.exe', 'pythonw.exe'] and 'test.py' in proc.cmdline():
                     try:
                         proc.terminate()
-                        proc.wait(timeout=3)  # Czekamy do 3 sekund na zakończenie
+                        proc.wait(timeout=3)
                         print(f"Zakończono proces test.py: PID {proc.pid}")
                     except psutil.Error as e:
                         print(f"Błąd przy zakończeniu procesu test.py: {str(e)}")
+            
+            terminate_ffmpeg_processes()  # Zamykamy wszystkie procesy FFmpeg
 
-            # Usuwanie tymczasowego pliku
-            for attempt in range(3):  # Próbuj 3 razy
+            # Usuwanie pliku tymczasowego
+            for attempt in range(3):
                 try:
                     if os.path.exists(temp_file):
                         os.remove(temp_file)
                         print(f"Usunięto tymczasowy plik: {temp_file}")
                     break
                 except PermissionError as e:
-                    print(f"Próba {attempt + 1}/3: Błąd usuwania tymczasowego pliku {temp_file}: {str(e)}")
-                    time.sleep(0.5)  # Czekaj 0.5 sekundy przed ponowną próbą
+                    print(f"Próba {attempt + 1}/3: Błąd usuwania pliku {temp_file}: {str(e)}")
+                    time.sleep(0.5)
                 except Exception as e:
-                    print(f"Próba {attempt + 1}/3: Inny błąd przy usuwaniu tymczasowego pliku {temp_file}: {str(e)}")
+                    print(f"Próba {attempt + 1}/3: Inny błąd przy usuwaniu pliku {temp_file}: {str(e)}")
                     break
 
-            # Usuwanie oryginalnego pliku
-            for attempt in range(3):  # Próbuj 3 razy
+            # Usuwanie pliku wynikowego
+            for attempt in range(3):
                 try:
                     if os.path.exists(latest_file):
                         os.remove(latest_file)
@@ -281,36 +333,36 @@ def download_result():
                     break
                 except PermissionError as e:
                     print(f"Próba {attempt + 1}/3: Błąd usuwania pliku {latest_file}: {str(e)}")
-                    time.sleep(0.5)  # Czekaj 0.5 sekundy przed ponowną próbą
+                    time.sleep(0.5)
                 except Exception as e:
                     print(f"Próba {attempt + 1}/3: Inny błąd przy usuwaniu pliku {latest_file}: {str(e)}")
                     break
 
-            # Lista folderów do wyczyszczenia
+            # Czyszczenie folderów
             folders_to_clear = [
-                UPLOAD_FOLDER,  # music
-                RESIZED_VIDEOS_FOLDER,  # resizedVideos
-                THUMBNAIL_FOLDER,  # static/thumbnails
-                TT_FINAL_VIDEO_FOLDER,  # ttFinalVideo
-                VIDEO_FOLDER  # videos
+                UPLOAD_FOLDER,
+                RESIZED_VIDEOS_FOLDER,
+                THUMBNAIL_FOLDER,
+                TT_FINAL_VIDEO_FOLDER,
+                VIDEO_FOLDER
             ]
-
-            # Czyszczenie wszystkich plików w wymienionych folderach
             for folder in folders_to_clear:
                 if os.path.exists(folder):
                     for file in os.listdir(folder):
                         file_path = os.path.join(folder, file)
                         if os.path.isfile(file_path):
-                            for attempt in range(3):  # Próbuj 3 razy dla każdego pliku
+                            for attempt in range(5):  # Zwiększamy do 5 prób
                                 try:
                                     os.unlink(file_path)
                                     print(f"Usunięto plik z {folder}: {file_path}")
                                     break
                                 except PermissionError as e:
-                                    print(f"Próba {attempt + 1}/3: Błąd usuwania pliku {file_path}: {str(e)}")
-                                    time.sleep(0.5)  # Czekaj 0.5 sekundy przed ponowną próbą
+                                    print(f"Próba {attempt + 1}/5: Błąd usuwania pliku {file_path}: {str(e)}")
+                                    time.sleep(1)  # Zwiększamy opóźnienie do 1s
+                                    if attempt == 4:
+                                        terminate_ffmpeg_processes()  # Ostatnia próba: zamykamy FFmpeg
                                 except Exception as e:
-                                    print(f"Próba {attempt + 1}/3: Inny błąd przy usuwaniu pliku {file_path}: {str(e)}")
+                                    print(f"Próba {attempt + 1}/5: Inny błąd przy usuwaniu pliku {file_path}: {str(e)}")
                                     break
                 else:
                     print(f"Folder {folder} nie istnieje, pomijam czyszczenie")
@@ -319,37 +371,44 @@ def download_result():
         
         return response
 
-    # Wysyłamy tymczasowy plik do użytkownika
     return send_file(temp_file, as_attachment=True, download_name="TikTok_Final.mp4")
+
 @app.route("/clear", methods=["POST"])
 def clear():
     folders_to_clear = [
-        UPLOAD_FOLDER,  # music
-        RESIZED_VIDEOS_FOLDER,  # resizedVideos
-        THUMBNAIL_FOLDER,  # static/thumbnails
-        TT_FINAL_VIDEO_FOLDER,  # ttFinalVideo
-        VIDEO_FOLDER  # videos
+        UPLOAD_FOLDER,
+        RESIZED_VIDEOS_FOLDER,
+        THUMBNAIL_FOLDER,
+        TT_FINAL_VIDEO_FOLDER,
+        VIDEO_FOLDER
     ]
     failed_files = []
 
     try:
+        terminate_ffmpeg_processes()  # Zamykamy FFmpeg przed czyszczeniem
         for folder in folders_to_clear:
             if os.path.exists(folder):
                 for file in os.listdir(folder):
                     file_path = os.path.join(folder, file)
                     if os.path.isfile(file_path):
-                        for attempt in range(3):  # Próbuj 3 razy
+                        for attempt in range(5):  # Zwiększamy do 5 prób
                             try:
                                 os.unlink(file_path)
                                 print(f"Usunięto plik z {folder}: {file_path}")
                                 break
                             except PermissionError as e:
-                                print(f"Próba {attempt + 1}/3: Błąd usuwania pliku {file_path}: {str(e)}")
-                                time.sleep(0.5)  # Czekaj 0.5 sekundy przed ponowną próbą
-                                if attempt == 2:
-                                    failed_files.append(file_path)
+                                print(f"Próba {attempt + 1}/5: Błąd usuwania pliku {file_path}: {str(e)}")
+                                time.sleep(1)  # Zwiększamy opóźnienie do 1s
+                                if attempt == 4:
+                                    terminate_ffmpeg_processes()  # Ostatnia próba: zamykamy FFmpeg
+                                    try:
+                                        os.unlink(file_path)
+                                        print(f"Usunięto plik z {folder} po zamknięciu FFmpeg: {file_path}")
+                                    except Exception as e:
+                                        print(f"Ostateczny błąd usuwania pliku {file_path}: {str(e)}")
+                                        failed_files.append(file_path)
                             except Exception as e:
-                                print(f"Próba {attempt + 1}/3: Inny błąd przy usuwaniu pliku {file_path}: {str(e)}")
+                                print(f"Próba {attempt + 1}/5: Inny błąd przy usuwaniu pliku {file_path}: {str(e)}")
                                 failed_files.append(file_path)
                                 break
             else:
@@ -365,12 +424,12 @@ def clear():
     except Exception as e:
         print(f"Błąd podczas czyszczenia: {str(e)}")
         return jsonify({"error": f"Błąd podczas czyszczenia: {str(e)}"}), 500
+
 @app.route("/slajtMusic/<path:filename>")
 def serve_slajt_music(filename):
     music_dir = os.path.join(os.getcwd(), "slajtMusic")
     print(f"Żądanie pliku audio (slajtMusic): {filename}")
     return send_from_directory(music_dir, filename)
-
 
 @app.route("/slajtMusic")
 def get_slajt_music_list():
@@ -378,11 +437,13 @@ def get_slajt_music_list():
     files = [f for f in os.listdir(music_dir) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
     print(f"Lista utworów z slajtMusic: {files}")
     return jsonify(files)
+
 @app.route("/myMusic/<path:filename>")
 def serve_my_music(filename):
     music_dir = os.path.join(os.getcwd(), "myMusic")
     print(f"Żądanie pliku audio (myMusic): {filename}")
     return send_from_directory(music_dir, filename)
+
 @app.route("/myMusic")
 def get_my_music_list():
     try:
@@ -392,6 +453,7 @@ def get_my_music_list():
     except Exception as e:
         print(f"Błąd ładowania listy myMusic/: {str(e)}")
         return jsonify({"error": f"Błąd ładowania listy myMusic/: {str(e)}"}), 500
+
 @app.route("/add_to_music", methods=["POST"])
 def add_to_music():
     data = request.get_json()
@@ -401,7 +463,6 @@ def add_to_music():
     filename = data["filename"]
     source_path = data["source_path"]
 
-    # Określamy folder źródłowy na podstawie source_path
     if source_path.startswith("/slajtMusic/"):
         source_dir = os.path.join(os.getcwd(), "slajtMusic")
     elif source_path.startswith("/myMusic/"):
@@ -409,12 +470,10 @@ def add_to_music():
     else:
         return jsonify({"error": "Nieprawidłowa ścieżka źródłowa"}), 400
 
-    # Ścieżka źródłowa pliku
     source_file = os.path.join(source_dir, filename)
     if not os.path.exists(source_file):
         return jsonify({"error": f"Plik {filename} nie istnieje w folderze źródłowym"}), 404
 
-    # Usunięcie wszystkich plików z folderu music
     try:
         for f in os.listdir(UPLOAD_FOLDER):
             file_path = os.path.join(UPLOAD_FOLDER, f)
@@ -425,7 +484,6 @@ def add_to_music():
         print(f"Błąd przy czyszczeniu folderu music/: {e}")
         return jsonify({"error": f"Błąd przy czyszczeniu folderu music: {str(e)}"}), 500
 
-    # Kopiowanie pliku do folderu music
     destination_path = os.path.join(UPLOAD_FOLDER, filename)
     try:
         shutil.copy2(source_file, destination_path)
@@ -434,6 +492,7 @@ def add_to_music():
     except Exception as e:
         print(f"Błąd kopiowania pliku {filename}: {str(e)}")
         return jsonify({"error": f"Błąd kopiowania pliku: {str(e)}"}), 500
+
 @app.route("/remove_from_music", methods=["POST"])
 def remove_from_music():
     data = request.get_json()
@@ -453,7 +512,7 @@ def remove_from_music():
     except Exception as e:
         print(f"Błąd przy usuwaniu pliku {filename} z folderu music: {str(e)}")
         return jsonify({"error": f"Błąd przy usuwaniu pliku: {str(e)}"}), 500
-    
+
 @app.route("/remove_from_my_music", methods=["POST"])
 def remove_from_my_music():
     data = request.get_json()
@@ -473,5 +532,6 @@ def remove_from_my_music():
     except Exception as e:
         print(f"Błąd przy usuwaniu pliku {filename} z folderu myMusic: {str(e)}")
         return jsonify({"error": f"Błąd przy usuwaniu pliku: {str(e)}"}), 500
+
 if __name__ == "__main__":
     app.run(debug=True)
