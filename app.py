@@ -75,7 +75,7 @@ def generate_thumbnail(video_path, thumbnail_path):
         print(f"Inny błąd przy generowaniu miniaturki dla {video_path}: {str(e)}")
         return False
     finally:
-        terminate_ffmpeg_processes()  # Zamykamy procesy FFmpeg po generowaniu miniaturki
+        terminate_ffmpeg_processes()
 
 @app.route("/")
 def index():
@@ -157,27 +157,37 @@ def remove_thumbnail():
     if video_filename:
         video_path = os.path.join(VIDEO_FOLDER, video_filename)
         if os.path.exists(video_path):
-            try:
-                terminate_ffmpeg_processes()  # Zamykamy FFmpeg przed próbą usunięcia
-                os.unlink(video_path)
-                print(f"Usunięto plik wideo: {video_path}")
-            except Exception as e:
-                print(f"Nie można usunąć pliku wideo {video_path}: {str(e)}")
-                failed_files.append(video_path)
+            for attempt in range(5):
+                try:
+                    terminate_ffmpeg_processes()
+                    os.unlink(video_path)
+                    print(f"Usunięto plik wideo: {video_path}")
+                    break
+                except PermissionError as e:
+                    print(f"Próba {attempt + 1}/5: Błąd usuwania pliku {video_path}: {str(e)}")
+                    time.sleep(1)
+                except Exception as e:
+                    print(f"Próba {attempt + 1}/5: Inny błąd przy usuwaniu pliku {video_path}: {str(e)}")
+                    failed_files.append(video_path)
+                    break
     
     if os.path.exists(thumbnail_path):
-        try:
-            os.unlink(thumbnail_path)
-            print(f"Usunięto miniaturkę: {thumbnail_path}")
-        except Exception as e:
-            print(f"Nie można usunąć miniaturki {thumbnail_path}: {str(e)}")
-            failed_files.append(thumbnail_path)
+        for attempt in range(5):
+            try:
+                os.unlink(thumbnail_path)
+                print(f"Usunięto miniaturkę: {thumbnail_path}")
+                break
+            except PermissionError as e:
+                print(f"Próba {attempt + 1}/5: Błąd usuwania pliku {thumbnail_path}: {str(e)}")
+                time.sleep(1)
+            except Exception as e:
+                print(f"Próba {attempt + 1}/5: Inny błąd przy usuwaniu pliku {thumbnail_path}: {str(e)}")
+                failed_files.append(thumbnail_path)
+                break
     
     if failed_files:
         return jsonify({"error": "Nie udało się usunąć niektórych plików", "failed_files": failed_files}), 500
-    if not os.path.exists(thumbnail_path) and (not video_filename or not os.path.exists(video_path)):
-        return jsonify({"message": f"Usunięto pliki: {filename}" + (f" i {video_filename}" if video_filename else "")}), 200
-    return jsonify({"message": "Nie znaleziono niektórych plików do usunięcia"}), 200
+    return jsonify({"message": f"Usunięto pliki: {filename}" + (f" i {video_filename}" if video_filename else "")}), 200
 
 @app.route("/playlist")
 def playlist():
@@ -229,27 +239,52 @@ def serve_thumbnail(filename):
 @app.route("/render", methods=["GET"])
 def render_tiktok():
     global render_process
+    # Pobierz parametry z żądania
+    text = request.args.get("text", "")
+    font = request.args.get("font", "Arial")
+    font_size = request.args.get("fontSize", "48")
+
+    # Walidacja obecności plików
+    video_files = [f for f in os.listdir(VIDEO_FOLDER) if f.lower().endswith((".mp4", ".avi", ".webm", ".mov"))]
+    audio_files = [f for f in os.listdir(UPLOAD_FOLDER) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
+    if not video_files:
+        return Response("data: [ERROR] Brak filmów w folderze videos\n\n", mimetype="text/event-stream")
+    if not audio_files:
+        return Response("data: [ERROR] Brak muzyki w folderze music\n\n", mimetype="text/event-stream")
+
     def generate_logs():
         global render_process
         try:
+            # Uruchom test.py z parametrami
+            cmd = [
+                "python", "test.py",
+                "--text", text,
+                "--font", font,
+                "--font-size", font_size
+            ]
+            print(f"Uruchamiam test.py z komendą: {' '.join(cmd)}")
             render_process = subprocess.Popen(
-                ["python", "test.py"],
+                cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 universal_newlines=True,
-                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP  # Tworzy grupę procesów w Windows
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP
             )
             print(f"Rozpoczęto proces renderowania o PID: {render_process.pid}")
             for line in render_process.stdout:
                 yield f"data: {line.strip()}\n\n"
             render_process.wait()
-            yield "data: ✅ Rendering zakończony!\n\n"
+            if render_process.returncode == 0:
+                yield "data: ✅ Rendering zakończony!\n\n"
+            else:
+                yield f"data: [ERROR] Renderowanie zakończone z błędem, kod: {render_process.returncode}\n\n"
         except Exception as e:
             print(f"Błąd podczas renderowania: {str(e)}")
             yield f"data: Błąd renderowania: {str(e)}\n\n"
         finally:
-            terminate_ffmpeg_processes()  # Zamykamy FFmpeg po zakończeniu renderowania
-            render_process = None  # Resetujemy po zakończeniu
+            terminate_ffmpeg_processes()
+            render_process = None
+
     return Response(generate_logs(), mimetype="text/event-stream")
 
 @app.route("/cancel_render", methods=["POST"])
@@ -258,30 +293,28 @@ def cancel_render():
     try:
         if render_process and psutil.pid_exists(render_process.pid):
             try:
-                # Wysyłamy CTRL_BREAK_EVENT do grupy procesów w Windows
                 os.kill(render_process.pid, signal.CTRL_BREAK_EVENT)
                 render_process.terminate()
                 render_process.wait(timeout=3)
                 print(f"Zakończono proces renderowania o PID: {render_process.pid}")
             except Exception as e:
                 print(f"Błąd przy anulowaniu procesu {render_process.pid}: {str(e)}")
-                # Siłowe zakończenie, jeśli terminate nie działa
                 try:
                     psutil.Process(render_process.pid).kill()
                     print(f"Siłowe zakończenie procesu {render_process.pid}")
                 except Exception as e:
                     print(f"Błąd przy siłowym zakończeniu procesu {render_process.pid}: {str(e)}")
             finally:
-                terminate_ffmpeg_processes()  # Zamykamy wszystkie procesy FFmpeg
+                terminate_ffmpeg_processes()
                 render_process = None
                 return jsonify({"message": "Generowanie TikToka anulowano"})
         else:
             print("Brak aktywnego procesu renderowania")
-            terminate_ffmpeg_processes()  # Zamykamy FFmpeg na wszelki wypadek
+            terminate_ffmpeg_processes()
             return jsonify({"message": "Brak aktywnego procesu renderowania"}), 200
     except Exception as e:
         print(f"Błąd ogólny przy anulowaniu: {str(e)}")
-        terminate_ffmpeg_processes()  # Zamykamy FFmpeg w przypadku błędu
+        terminate_ffmpeg_processes()
         return jsonify({"error": f"Błąd ogólny: {str(e)}"}), 500
 
 @app.route("/download", methods=["GET"])
@@ -298,47 +331,33 @@ def download_result():
     @after_this_request
     def cleanup(response):
         try:
-            # Zamykamy procesy test.py i FFmpeg
-            for proc in psutil.process_iter(['name', 'cmdline']):
-                if proc.info['name'].lower() in ['python.exe', 'pythonw.exe'] and 'test.py' in proc.cmdline():
-                    try:
-                        proc.terminate()
-                        proc.wait(timeout=3)
-                        print(f"Zakończono proces test.py: PID {proc.pid}")
-                    except psutil.Error as e:
-                        print(f"Błąd przy zakończeniu procesu test.py: {str(e)}")
-            
-            terminate_ffmpeg_processes()  # Zamykamy wszystkie procesy FFmpeg
-
-            # Usuwanie pliku tymczasowego
-            for attempt in range(3):
+            terminate_ffmpeg_processes()
+            for attempt in range(5):
                 try:
                     if os.path.exists(temp_file):
                         os.remove(temp_file)
                         print(f"Usunięto tymczasowy plik: {temp_file}")
                     break
                 except PermissionError as e:
-                    print(f"Próba {attempt + 1}/3: Błąd usuwania pliku {temp_file}: {str(e)}")
-                    time.sleep(0.5)
+                    print(f"Próba {attempt + 1}/5: Błąd usuwania pliku {temp_file}: {str(e)}")
+                    time.sleep(1)
                 except Exception as e:
-                    print(f"Próba {attempt + 1}/3: Inny błąd przy usuwaniu pliku {temp_file}: {str(e)}")
+                    print(f"Próba {attempt + 1}/5: Inny błąd przy usuwaniu pliku {temp_file}: {str(e)}")
                     break
 
-            # Usuwanie pliku wynikowego
-            for attempt in range(3):
+            for attempt in range(5):
                 try:
                     if os.path.exists(latest_file):
                         os.remove(latest_file)
                         print(f"Usunięto plik po pobraniu: {latest_file}")
                     break
                 except PermissionError as e:
-                    print(f"Próba {attempt + 1}/3: Błąd usuwania pliku {latest_file}: {str(e)}")
-                    time.sleep(0.5)
+                    print(f"Próba {attempt + 1}/5: Błąd usuwania pliku {latest_file}: {str(e)}")
+                    time.sleep(1)
                 except Exception as e:
-                    print(f"Próba {attempt + 1}/3: Inny błąd przy usuwaniu pliku {latest_file}: {str(e)}")
+                    print(f"Próba {attempt + 1}/5: Inny błąd przy usuwaniu pliku {latest_file}: {str(e)}")
                     break
 
-            # Czyszczenie folderów
             folders_to_clear = [
                 UPLOAD_FOLDER,
                 RESIZED_VIDEOS_FOLDER,
@@ -351,21 +370,19 @@ def download_result():
                     for file in os.listdir(folder):
                         file_path = os.path.join(folder, file)
                         if os.path.isfile(file_path):
-                            for attempt in range(5):  # Zwiększamy do 5 prób
+                            for attempt in range(5):
                                 try:
                                     os.unlink(file_path)
                                     print(f"Usunięto plik z {folder}: {file_path}")
                                     break
                                 except PermissionError as e:
                                     print(f"Próba {attempt + 1}/5: Błąd usuwania pliku {file_path}: {str(e)}")
-                                    time.sleep(1)  # Zwiększamy opóźnienie do 1s
+                                    time.sleep(1)
                                     if attempt == 4:
-                                        terminate_ffmpeg_processes()  # Ostatnia próba: zamykamy FFmpeg
+                                        terminate_ffmpeg_processes()
                                 except Exception as e:
                                     print(f"Próba {attempt + 1}/5: Inny błąd przy usuwaniu pliku {file_path}: {str(e)}")
                                     break
-                else:
-                    print(f"Folder {folder} nie istnieje, pomijam czyszczenie")
         except Exception as e:
             print(f"Błąd ogólny podczas czyszczenia po pobraniu: {str(e)}")
         
@@ -385,22 +402,22 @@ def clear():
     failed_files = []
 
     try:
-        terminate_ffmpeg_processes()  # Zamykamy FFmpeg przed czyszczeniem
+        terminate_ffmpeg_processes()
         for folder in folders_to_clear:
             if os.path.exists(folder):
                 for file in os.listdir(folder):
                     file_path = os.path.join(folder, file)
                     if os.path.isfile(file_path):
-                        for attempt in range(5):  # Zwiększamy do 5 prób
+                        for attempt in range(5):
                             try:
                                 os.unlink(file_path)
                                 print(f"Usunięto plik z {folder}: {file_path}")
                                 break
                             except PermissionError as e:
                                 print(f"Próba {attempt + 1}/5: Błąd usuwania pliku {file_path}: {str(e)}")
-                                time.sleep(1)  # Zwiększamy opóźnienie do 1s
+                                time.sleep(1)
                                 if attempt == 4:
-                                    terminate_ffmpeg_processes()  # Ostatnia próba: zamykamy FFmpeg
+                                    terminate_ffmpeg_processes()
                                     try:
                                         os.unlink(file_path)
                                         print(f"Usunięto plik z {folder} po zamknięciu FFmpeg: {file_path}")

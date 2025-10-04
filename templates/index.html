@@ -46,6 +46,23 @@
     .video-item video, .video-item img { width: 100%; height: auto; border-radius: 5px; }
     .video-item .remove-btn { position: absolute; top: 5px; right: 5px; }
     .video-item.dragging { opacity: 0.5; }
+    textarea#tiktok-text {
+        padding: 10px;
+        border-radius: 5px;
+        border: 1px solid #ddd;
+        font-size: 14px;
+        width: 100%;
+        resize: vertical;
+    }
+    label {
+        margin-right: 10px;
+        font-weight: bold;
+    }
+    select {
+        padding: 5px;
+        border-radius: 5px;
+        margin-right: 20px;
+    }
     @keyframes dots {
         0% { content: "."; }
         33% { content: ".."; }
@@ -82,6 +99,23 @@
     <button class="remove-btn" id="remove-tiktok" style="display: none;">Usuń muzykę</button>
     <h3>Filmy</h3>
     <div class="tiktok-videos" id="tiktok-videos"></div>
+    <h3>Tekst na wideo (opcjonalne)</h3>
+    <textarea id="tiktok-text" placeholder="Wpisz tekst, oddziel fragmenty znakiem '/'. Np. Witaj/Świecie/! Maks. 20 słów na fragment." rows="4"></textarea>
+    <div style="margin-top: 10px;">
+        <label for="font-select">Czcionka:</label>
+        <select id="font-select">
+            <option value="Arial">Arial</option>
+            <option value="Helvetica">Helvetica</option>
+            <option value="Times New Roman">Times New Roman</option>
+        </select>
+        <label for="font-size-select">Rozmiar czcionki:</label>
+        <select id="font-size-select">
+            <option value="24">24px</option>
+            <option value="36">36px</option>
+            <option value="48" selected>48px</option>
+            <option value="60">60px</option>
+        </select>
+    </div>
     <button class="generate-tiktok-btn" id="generate-tiktok-btn">🎬 Generuj TikToka</button>
     <button class="cancel-btn" id="cancel-tiktok-btn" style="display: none;">Anuluj generowanie</button>
     <div id="render-logs" style="
@@ -143,7 +177,7 @@ let isPlaying = false;
 let sortBy = "added";
 let tiktokTrackId = null;
 let evtSource = null;
-let dotInterval = null; // Przenosimy dotInterval na wyższy poziom zakresu
+let dotInterval = null;
 
 const playlistElement = document.getElementById("playlist");
 const myPlaylistElement = document.getElementById("my-playlist");
@@ -171,15 +205,40 @@ const generateTikTokBtn = document.getElementById("generate-tiktok-btn");
 const cancelTikTokBtn = document.getElementById("cancel-tiktok-btn");
 const logs = document.getElementById("render-logs");
 const downloadLink = document.getElementById("download-link");
+const tiktokTextInput = document.getElementById("tiktok-text");
+const fontSelect = document.getElementById("font-select");
+const fontSizeSelect = document.getElementById("font-size-select");
+
+function validateTikTokText() {
+    const text = tiktokTextInput.value.trim();
+    if (!text) return true;
+
+    const fragments = text.split("/").map(fragment => fragment.trim());
+    for (const fragment of fragments) {
+        const wordCount = fragment.split(/\s+/).filter(word => word.length > 0).length;
+        if (wordCount > 20) {
+            alert("Każdy fragment tekstu (oddzielony '/') może zawierać maksymalnie 20 słów. Dodaj '/' aby podzielić tekst.");
+            return false;
+        }
+    }
+    return true;
+}
 
 generateTikTokBtn.addEventListener("click", () => {
+    if (!validateTikTokText()) return;
+
     generateTikTokBtn.disabled = true;
     generateTikTokBtn.textContent = "Generowanie TikToka...";
     generateTikTokBtn.style.backgroundColor = "#f39c12";
     logs.innerHTML += "<br>Rozpoczynam generowanie TikToka...<br>";
     cancelTikTokBtn.style.display = "inline-block";
 
-    evtSource = new EventSource("/render");
+    const queryParams = new URLSearchParams({
+        text: tiktokTextInput.value.trim(),
+        font: fontSelect.value,
+        fontSize: fontSizeSelect.value
+    });
+    evtSource = new EventSource(`/render?${queryParams.toString()}`);
     
     let dots = 0;
     dotInterval = setInterval(() => {
@@ -235,7 +294,7 @@ cancelTikTokBtn.addEventListener("click", async () => {
                 evtSource.close();
                 evtSource = null;
             }
-            clearInterval(dotInterval); // Zatrzymujemy animację kropek
+            clearInterval(dotInterval);
             dotInterval = null;
         } else {
             logs.innerHTML += `<br>Błąd: ${data.error}<br>`;
@@ -247,7 +306,7 @@ cancelTikTokBtn.addEventListener("click", async () => {
                 evtSource.close();
                 evtSource = null;
             }
-            clearInterval(dotInterval); // Zatrzymujemy animację kropek w przypadku błędu
+            clearInterval(dotInterval);
             dotInterval = null;
         }
         logs.scrollTop = logs.scrollHeight;
@@ -261,14 +320,70 @@ cancelTikTokBtn.addEventListener("click", async () => {
             evtSource.close();
             evtSource = null;
         }
-        clearInterval(dotInterval); // Zatrzymujemy animację kropek w przypadku błędu sieci
+        clearInterval(dotInterval);
         dotInterval = null;
         logs.scrollTop = logs.scrollHeight;
     }
 });
 
-// Reszta kodu JavaScript (funkcje renderPlaylists, renderRow, playTrack itd.) pozostaje bez zmian
-// Wstaw tutaj resztę kodu z Twojego <script>, od linii z renderPlaylists do końca
+downloadLink.addEventListener("click", () => {
+    setTimeout(() => {
+        tiktokVideos = [];
+        videoFiles = [];
+        tiktokTrackId = null;
+        tiktokTrack.textContent = "";
+        removeTikTokBtn.style.display = "none";
+        tiktokBox.style.display = "none";
+        generateTikTokBtn.textContent = "🎬 Generuj TikToka";
+        generateTikTokBtn.style.backgroundColor = "#2ecc71";
+        generateTikTokBtn.disabled = false;
+        updateGenerateTikTokButton();
+        renderTikTokVideos();
+        renderPlaylists();
+        fileInfo.textContent = "Nie wybrano pliku";
+        downloadLink.style.display = "none";
+        logs.innerHTML = "<strong>Logi:</strong><br>";
+        tiktokTextInput.value = "";
+    }, 1000);
+});
+
+clearServerBtn.onclick = async () => {
+    if (confirm("Czy na pewno chcesz wyczyścić wszystkie przesłane pliki na serwerze? (Utwory użytkownika pozostaną w folderze myMusic)")) {
+        try {
+            const response = await fetch("/clear", {
+                method: "POST"
+            });
+            if (response.ok) {
+                const data = await response.json();
+                alert(data.message);
+                tiktokVideos = [];
+                videoFiles = [];
+                tiktokTrackId = null;
+                tiktokTrack.textContent = "";
+                removeTikTokBtn.style.display = "none";
+                tiktokBox.style.display = "none";
+                generateTikTokBtn.style.display = "none";
+                downloadLink.style.display = "none";
+                logs.innerHTML = "<strong>Logi:</strong><br>";
+                fileInfo.textContent = "Nie wybrano pliku";
+                tiktokTextInput.value = "";
+                await loadServerPlaylist();
+                await loadMyMusic();
+                await loadServerVideoPlaylist();
+                renderPlaylists();
+                renderTikTokVideos();
+            } else {
+                const error = await response.json();
+                console.error("Błąd czyszczenia serwera:", error);
+                alert("Błąd podczas czyszczenia serwera: " + (error.error || "Nieznany błąd"));
+            }
+        } catch (error) {
+            console.error("Błąd sieci:", error);
+            alert("Błąd sieci podczas czyszczenia serwera: " + error.message);
+        }
+    }
+};
+
 function renderPlaylists() {
     playlistElement.innerHTML = "";
     myPlaylistElement.innerHTML = "";
@@ -583,42 +698,6 @@ removeTikTokBtn.onclick = async () => {
     updateGenerateTikTokButton();
 };
 
-clearServerBtn.onclick = async () => {
-    if (confirm("Czy na pewno chcesz wyczyścić wszystkie przesłane pliki na serwerze? (Utwory użytkownika pozostaną w folderze myMusic)")) {
-        try {
-            const response = await fetch("/clear", {
-                method: "POST"
-            });
-            if (response.ok) {
-                const data = await response.json();
-                alert(data.message);
-                tiktokVideos = [];
-                videoFiles = [];
-                tiktokTrackId = null;
-                tiktokTrack.textContent = "";
-                removeTikTokBtn.style.display = "none";
-                tiktokBox.style.display = "none";
-                generateTikTokBtn.style.display = "none";
-                downloadLink.style.display = "none";
-                logs.innerHTML = "<strong>Logi:</strong><br>";
-                fileInfo.textContent = "Nie wybrano pliku";
-                await loadServerPlaylist();
-                await loadMyMusic();
-                await loadServerVideoPlaylist();
-                renderPlaylists();
-                renderTikTokVideos();
-            } else {
-                const error = await response.json();
-                console.error("Błąd czyszczenia serwera:", error);
-                alert("Błąd podczas czyszczenia serwera: " + (error.error || "Nieznany błąd"));
-            }
-        } catch (error) {
-            console.error("Błąd sieci:", error);
-            alert("Błąd sieci podczas czyszczenia serwera: " + error.message);
-        }
-    }
-};
-
 audioPlayer.addEventListener("timeupdate", updateProgress);
 audioPlayer.addEventListener("ended", nextTrack);
 progressContainer.addEventListener("click", setProgress);
@@ -854,26 +933,6 @@ window.addEventListener("DOMContentLoaded", () => {
     loadServerPlaylist();
     loadMyMusic();
     loadServerVideoPlaylist();
-
-    downloadLink.addEventListener("click", () => {
-        setTimeout(() => {
-            tiktokVideos = [];
-            videoFiles = [];
-            tiktokTrackId = null;
-            tiktokTrack.textContent = "";
-            removeTikTokBtn.style.display = "none";
-            tiktokBox.style.display = "none";
-            generateTikTokBtn.textContent = "🎬 Generuj TikToka";
-            generateTikTokBtn.style.backgroundColor = "#2ecc71";
-            generateTikTokBtn.disabled = false;
-            updateGenerateTikTokButton();
-            renderTikTokVideos();
-            renderPlaylists();
-            fileInfo.textContent = "Nie wybrano pliku";
-            downloadLink.style.display = "none";
-            logs.innerHTML = "<strong>Logi:</strong><br>";
-        }, 1000);
-    });
 });
 </script>
 </body>

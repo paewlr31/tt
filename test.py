@@ -1,8 +1,10 @@
+import os
 import ffmpeg
 import sys
 import re
 import math
-import os
+import argparse
+from datetime import datetime
 import librosa
 import numpy as np
 from moviepy.editor import VideoFileClip, AudioFileClip, concatenate_videoclips
@@ -18,7 +20,6 @@ def get_video_info(input_path):
             height = int(video_stream['height'])
             pix_fmt = video_stream.get('pix_fmt', 'yuv420p')
             
-            # Pobieranie FPS
             if 'r_frame_rate' in video_stream:
                 fps_str = video_stream['r_frame_rate']
                 if '/' in fps_str:
@@ -54,7 +55,6 @@ def detect_beats(audio_path):
         y, sr = librosa.load(audio_path, sr=None)
         tempo, beat_frames = librosa.beat.beat_track(y=y, sr=sr)
 
-        # Jeśli tempo jest tablicą, weź pierwszą wartość
         if isinstance(tempo, (np.ndarray, list)):
             tempo = float(tempo[0])
 
@@ -66,13 +66,11 @@ def detect_beats(audio_path):
         print(f"Błąd przy wykrywaniu bitów: {e}")
         return []
 
-
 def remove_black_bars(input_path, output_path):
     """KROK 1: Usuwa czarne pasy i zapisuje plik pośredni"""
     try:
         print(f"KROK 1: Usuwanie czarnych pasów dla {input_path}...")
         
-        # Analiza czarnych pasów
         probe = ffmpeg.input(input_path, ss=0, t=10)
         cropdetect_output = (
             ffmpeg.output(probe, "null", f='null', vf='cropdetect=24:16:0')
@@ -80,13 +78,11 @@ def remove_black_bars(input_path, output_path):
             .run(capture_stdout=True, capture_stderr=True)
         )
 
-        # Parsowanie crop
         matches = re.findall(r'crop=(\d+:\d+:\d+:\d+)', cropdetect_output[1].decode('utf-8'))
         if matches:
             crop_filter = matches[-1]
             print(f"Wykryto czarne pasy: {crop_filter}")
             
-            # Usuwanie czarnych pasów - UPROSZCZONE DLA SZYBKOŚCI
             (
                 ffmpeg.input(input_path)
                 .output(
@@ -94,11 +90,11 @@ def remove_black_bars(input_path, output_path):
                     vf=f"crop={crop_filter}",
                     **{
                         'c:v': 'libx264',
-                        'preset': 'fast',       # SZYBKI preset
-                        'crf': '23',            # Trochę wyższe CRF dla szybkości
+                        'preset': 'fast',
+                        'crf': '23',
                         'r': 60,
                         'vsync': 'cfr',
-                        'pix_fmt': 'yuv420p',   # WYMUSZENIE 8-bit
+                        'pix_fmt': 'yuv420p',
                         'c:a': 'aac',
                         'b:a': '192k'
                     }
@@ -121,9 +117,7 @@ def remove_black_bars(input_path, output_path):
         return False
 
 def calculate_scale_params(input_width, input_height, target_width=1080, target_height=1920):
-    """
-    Oblicza parametry skalowania do formatu 1080x1920 (9:16)
-    """
+    """Oblicza parametry skalowania do formatu 1080x1920 (9:16)"""
     target_ratio = target_height / target_width
     input_ratio = input_height / input_width
     
@@ -164,11 +158,10 @@ def calculate_scale_params(input_width, input_height, target_width=1080, target_
     return new_width, new_height, need_padding
 
 def resize_to_tiktok(input_path, output_path, target_width=1080, target_height=1920):
-    """KROK 2: Skalowanie do formatu TikTok 1080x1920 - POPRAWIONE, bez dźwięku"""
+    """KROK 2: Skalowanie do formatu TikTok 1080x1920 - bez dźwięku"""
     try:
         print(f"KROK 2: Skalowanie do formatu 1080x1920 dla {input_path}...")
         
-        # Pobierz informacje o wideo PO usunięciu pasów
         width, height, fps, pix_fmt, duration = get_video_info(input_path)
         if width is None:
             print("Błąd: Nie udało się odczytać wymiarów wideo")
@@ -176,10 +169,8 @@ def resize_to_tiktok(input_path, output_path, target_width=1080, target_height=1
             
         print(f"Wideo po usunięciu pasów: {width}x{height} {fps}FPS, format: {pix_fmt}")
         
-        # Oblicz parametry skalowania
         scale_width, scale_height, need_padding = calculate_scale_params(width, height, target_width, target_height)
         
-        # Budowanie filtrów
         filters = [f"scale={scale_width}:{scale_height}:flags=lanczos"]
         
         if need_padding:
@@ -192,7 +183,6 @@ def resize_to_tiktok(input_path, output_path, target_width=1080, target_height=1
         final_filter = ",".join(filters)
         print(f"Finalny filtr: {final_filter}")
         
-        # Skalowanie - POPRAWIONE PARAMETRY, BEZ DŹWIĘKU
         (
             ffmpeg.input(input_path)
             .output(
@@ -202,11 +192,11 @@ def resize_to_tiktok(input_path, output_path, target_width=1080, target_height=1
                     'r': 60,
                     'vsync': 'cfr',
                     'c:v': 'libx264',
-                    'preset': 'fast',           # SZYBKI preset
-                    'crf': '23',                # Wyższe CRF = szybsze kodowanie
-                    'pix_fmt': 'yuv420p',       # WYMUSZENIE 8-bit (kompatybilne)
-                    'profile:v': 'high',        # Teraz zadziała bo mamy 8-bit
-                    'an': None,                 # USUWA ŚCIEŻKĘ AUDIO
+                    'preset': 'fast',
+                    'crf': '23',
+                    'pix_fmt': 'yuv420p',
+                    'profile:v': 'high',
+                    'an': None,
                     'movflags': '+faststart'
                 }
             )
@@ -216,7 +206,6 @@ def resize_to_tiktok(input_path, output_path, target_width=1080, target_height=1
         
         print(f"Gotowe! Zapisano do {output_path} (bez dźwięku)")
         
-        # Weryfikacja
         final_width, final_height, final_fps, final_pix_fmt, final_duration = get_video_info(output_path)
         if final_width and final_height:
             print(f"Wymiary wynikowe: {final_width}x{final_height} {final_fps}FPS")
@@ -233,7 +222,6 @@ def resize_to_tiktok(input_path, output_path, target_width=1080, target_height=1
 def remove_black_bars_and_resize(input_path, final_output_path, temp_file):
     """Główna funkcja: najpierw usuwa pasy, potem skaluje"""
     try:
-        # KROK 1: Usuń czarne pasy
         print(f"Rozpoczynam KROK 1 dla {input_path}...")
         bars_removed = remove_black_bars(input_path, temp_file)
         
@@ -242,11 +230,9 @@ def remove_black_bars_and_resize(input_path, final_output_path, temp_file):
         else:
             print("[OK] Brak czarnych pasów do usunięcia")
         
-        # KROK 2: Skaluj do formatu TikTok
         print(f"Rozpoczynam KROK 2 dla {input_path}...")
         resize_to_tiktok(temp_file, final_output_path)
         
-        # Sprzątanie
         try:
             if os.path.exists(temp_file):
                 os.remove(temp_file)
@@ -265,8 +251,8 @@ def remove_black_bars_and_resize(input_path, final_output_path, temp_file):
             pass
         raise
 
-def concatenate_videos_with_music(video_folder, audio_folder, output_folder):
-    """Skleja filmy z folderu z muzyką, synchronizując zmiany z bitami"""
+def concatenate_videos_with_music(video_folder, audio_folder, output_folder, text="", font="Arial", font_size=48):
+    """Skleja filmy z folderu z muzyką, synchronizując zmiany z bitami, i dodaje tekst"""
     try:
         print(f"Sklejanie filmów z folderu {video_folder} z muzyką z folderu {audio_folder}...")
         
@@ -288,7 +274,7 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder):
         if not audio_files:
             print("[ERROR] Nie znaleziono plików audio w folderze", audio_folder)
             return
-        audio_path = os.path.join(audio_folder, audio_files[0])  # Wybierz pierwszy plik
+        audio_path = os.path.join(audio_folder, audio_files[0])
         print(f"Wybrano plik muzyczny: {audio_path}")
         
         # Pobierz długość muzyki
@@ -302,14 +288,14 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder):
         beat_times = detect_beats(audio_path)
         if not beat_times:
             print("[ERROR] Nie wykryto bitów w muzyce, używam domyślnych interwałów")
-            beat_times = [float(i) for i in range(0, int(max(1, audio_duration)), 1)]  # Domyślne bity co 1s
+            beat_times = [float(i) for i in range(0, int(max(1, audio_duration)), 1)]
         if beat_times[-1] < audio_duration:
-            beat_times.append(audio_duration)  # Ensure last segment covers remaining duration
+            beat_times.append(audio_duration)
         
         # Przygotuj listę klipów
         clips = []
         video_paths = [os.path.join(video_folder, f) for f in video_files]
-        offsets = {path: 0.0 for path in video_paths}  # Śledzenie offsetów dla każdego filmu
+        offsets = {path: 0.0 for path in video_paths}
         n = len(video_paths)
         
         for i in range(len(beat_times) - 1):
@@ -318,17 +304,14 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder):
             duration = end - start
             src = video_paths[i % n]
             
-            # Wczytaj klip wideo
             clip = VideoFileClip(src)
-            clip = clip.without_audio()  # Usuń oryginalny dźwięk
+            clip = clip.without_audio()
             
-            # Ustaw offset i przytnij klip
             offset = offsets.get(src, 0)
             if offset + duration > clip.duration:
-                offset = 0  # Resetuj, jeśli koniec filmu
+                offset = 0
             sub = clip.subclip(offset, min(offset + duration, clip.duration))
             
-            # Jeśli klip jest za krótki, zapętl go
             if sub.duration < duration:
                 loops = int(np.ceil(duration / sub.duration))
                 sub = concatenate_videoclips([sub] * loops).subclip(0, duration)
@@ -339,36 +322,113 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder):
             offsets[src] = offset + duration
             print(f"Dodano segment: {os.path.basename(src)}, start={offset:.2f}s, duration={duration:.2f}s")
         
-        # Sklej klipy i dodaj muzykę
+        # Sklej klipy
+        final_clip = concatenate_videoclips(clips, method="chain")
         
-        final = concatenate_videoclips(clips, method="chain")
-
+        # Dodaj muzykę
         audio_clip = AudioFileClip(audio_path)
-        final = final.set_audio(audio_clip)
+        final_clip = final_clip.set_audio(audio_clip)
         
-        # Zapisz wynik
-        output_path = os.path.join(output_folder, "ttFinalVideo.mp4")
-        final.write_videofile(
-            output_path,
-            fps=60,  # Match original video FPS
+        # Zapisz tymczasowy plik wideo
+        temp_output = os.path.join(output_folder, "temp_concatenated.mp4")
+        final_clip.write_videofile(
+            temp_output,
+            fps=60,
             codec="libx264",
             audio_codec="aac",
             preset="fast",
-            threads=4
+            threads=4,
+            temp_audiofile="temp-audio.m4a"
         )
-        
-        print(f"Gotowe! Zapisano sklejoną wersję do {output_path}")
         
         # Zamknij klipy
         try:
-            final.close()
+            final_clip.close()
             audio_clip.close()
             for c in clips:
                 c.close()
         except Exception as e:
             print(f"Błąd przy zamykaniu klipów: {e}")
         
-        # Weryfikacja
+        # Dodaj tekst za pomocą FFmpeg
+        output_path = os.path.join(output_folder, f"ttFinalVideo_{datetime.now().strftime('%Y%m%d_%H%M%S')}.mp4")
+        if text:
+            # Walidacja tekstu w backendzie
+            text_fragments = [f.strip() for f in text.split("/")]
+            for fragment in text_fragments:
+                if fragment and len(fragment.split()) > 20:
+                    print(f"[WARNING] Fragment '{fragment}' zawiera więcej niż 20 słów")
+            
+            fragment_count = len([f for f in text_fragments if f]) or 1
+            fragment_duration = audio_duration / fragment_count if fragment_count > 0 else audio_duration
+            
+            drawtext_filters = []
+            current_time = 0
+            for fragment in text_fragments:
+                if not fragment:
+                    current_time += fragment_duration
+                    continue
+                fragment = fragment.replace("'", "''").replace(":", "\\:").replace("%", "\\%")
+                drawtext = (
+                    f"drawtext=text='{fragment}':"
+                    f"font='{font}':"
+                    f"fontsize={font_size}:"
+                    f"fontcolor=white:"
+                    f"box=1:"
+                    f"boxcolor=black@0.5:"
+                    f"boxborderw=5:"
+                    f"x=(w-text_w)/2:"
+                    f"y=(h*2/3):"
+                    f"enable='between(t,{current_time},{current_time + fragment_duration})'"
+                )
+                drawtext_filters.append(drawtext)
+                current_time += fragment_duration
+            
+            filter_complex = ",".join(drawtext_filters) if drawtext_filters else "null"
+            print(f"Filtry tekstowe: {filter_complex}")
+            
+            (
+                ffmpeg.input(temp_output)
+                .output(
+                    output_path,
+                    vf=filter_complex,
+                    **{
+                        'c:v': 'libx264',
+                        'preset': 'fast',
+                        'crf': '23',
+                        'r': 60,
+                        'pix_fmt': 'yuv420p',
+                        'c:a': 'aac',
+                        'b:a': '192k',
+                        'movflags': '+faststart'
+                    }
+                )
+                .overwrite_output()
+                .run()
+            )
+        else:
+            (
+                ffmpeg.input(temp_output)
+                .output(
+                    output_path,
+                    c='copy',
+                    **{
+                        'movflags': '+faststart'
+                    }
+                )
+                .overwrite_output()
+                .run()
+            )
+        
+        try:
+            if os.path.exists(temp_output):
+                os.remove(temp_output)
+                print(f"Usunięto tymczasowy plik: {temp_output}")
+        except Exception as e:
+            print(f"Uwaga: Nie udało się usunąć pliku tymczasowego: {temp_output}")
+        
+        print(f"Gotowe! Zapisano sklejoną wersję do {output_path}")
+        
         width, height, fps, pix_fmt, duration = get_video_info(output_path)
         if width and height:
             print(f"[OK] Finalne wideo: {width}x{height} {fps}FPS, czas trwania: {duration:.2f}s")
@@ -378,17 +438,20 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder):
         raise
 
 if __name__ == "__main__":
-    # Foldery wejściowe i wyjściowe
+    parser = argparse.ArgumentParser(description="Render TikTok video with optional text")
+    parser.add_argument("--text", default="", help="Text to overlay, separated by '/'")
+    parser.add_argument("--font", default="Arial", help="Font name (e.g., Arial, Helvetica, Times New Roman)")
+    parser.add_argument("--font-size", default="48", help="Font size in pixels")
+    args = parser.parse_args()
+
     input_folder = "videos"
     output_folder = "resizedVideos"
     audio_folder = "music"
     final_output_folder = "ttFinalVideo"
     
-    # Tworzenie folderów wyjściowych, jeśli nie istnieją
     os.makedirs(output_folder, exist_ok=True)
     os.makedirs(final_output_folder, exist_ok=True)
     
-    # Pobieranie listy plików .mov i .mp4 z folderu videos
     supported_extensions = ('.mov', '.mp4')
     input_files = [
         f for f in os.listdir(input_folder)
@@ -401,13 +464,10 @@ if __name__ == "__main__":
     
     print(f"Znaleziono {len(input_files)} plików do przetworzenia: {input_files}")
     
-    # Przetwarzanie każdego pliku
     for idx, input_file in enumerate(input_files, 1):
         input_path = os.path.join(input_folder, input_file)
-        # Tworzenie nazwy wyjściowej (zmiana rozszerzenia na .mp4)
         output_filename = os.path.splitext(input_file)[0] + "_tiktok.mp4"
         output_path = os.path.join(output_folder, output_filename)
-        # Unikalny plik tymczasowy dla każdego filmu
         temp_file = f"temp_no_bars_{idx}.mp4"
         
         print(f"\nPrzetwarzanie pliku {idx}/{len(input_files)}: {input_file}")
@@ -417,7 +477,6 @@ if __name__ == "__main__":
             print(f"[ERROR] Nie udało się przetworzyć pliku {input_file}: {e}")
             continue
         
-        # Weryfikacja finalna
         print("\n" + "="*50)
         print(f"WERYFIKACJA FINALNEGO PLIKU ({output_path}):")
         width, height, fps, pix_fmt, duration = get_video_info(output_path)
@@ -426,8 +485,7 @@ if __name__ == "__main__":
         else:
             print(f"[ERROR] Nie udało się odczytać wymiarów finalnego pliku: {output_path}")
     
-    # Opcjonalne czyszczenie folderu videos
-    clear_input_folder = True  # Ustaw na False, jeśli nie chcesz usuwać oryginalnych plików
+    clear_input_folder = True
     if clear_input_folder:
         print("\nCzyszczenie folderu videos...")
         for input_file in input_files:
@@ -439,5 +497,11 @@ if __name__ == "__main__":
                 print(f"Nie udało się usunąć pliku {input_path}: {e}")
         print("[OK] Folder videos wyczyszczony!")
     
-    # Sklejanie filmów z muzyką
-    concatenate_videos_with_music(output_folder, audio_folder, final_output_folder)
+    concatenate_videos_with_music(
+        output_folder,
+        audio_folder,
+        final_output_folder,
+        text=args.text,
+        font=args.font,
+        font_size=int(args.font_size)
+    )
