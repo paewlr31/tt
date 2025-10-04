@@ -800,6 +800,29 @@ window.addEventListener("DOMContentLoaded", () => {
     loadServerPlaylist();
     loadMyMusic();
     loadServerVideoPlaylist();
+
+    // Obsługa kliknięcia w link pobierania
+    downloadLink.addEventListener("click", () => {
+        setTimeout(() => {
+            // Czyszczenie stanu frontendu
+            tiktokVideos = [];
+            videoFiles = [];
+            tiktokTrackId = null;
+            tiktokTrack.textContent = "";
+            removeTikTokBtn.style.display = "none";
+            tiktokBox.style.display = "none";
+            // Resetowanie przycisku "Generuj TikToka"
+            generateTikTokBtn.textContent = "🎬 Generuj TikToka";
+            generateTikTokBtn.style.backgroundColor = "#2ecc71"; // Zielony startowy
+            generateTikTokBtn.disabled = false;
+            updateGenerateTikTokButton();
+            renderTikTokVideos();
+            renderPlaylists();
+            fileInfo.textContent = "Nie wybrano pliku";
+            downloadLink.style.display = "none";
+            logs.innerHTML = "<strong>Logi:</strong><br>";
+        }, 1000); // Opóźnienie, aby pobieranie się zakończyło
+    });
 });
 
 </script>

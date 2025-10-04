@@ -5,6 +5,9 @@ from datetime import datetime
 import subprocess
 import glob
 import shutil
+import time
+import tempfile
+import psutil
 from flask import Flask, after_this_request, render_template, request, jsonify, send_from_directory, Response, send_file
 
 app = Flask(__name__)
@@ -13,7 +16,10 @@ UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), "music")
 MY_MUSIC_FOLDER = os.path.join(os.path.dirname(__file__), "myMusic")
 VIDEO_FOLDER = os.path.join(os.path.dirname(__file__), "videos")
 THUMBNAIL_FOLDER = os.path.join(os.path.dirname(__file__), "static/thumbnails")
-
+RESIZED_VIDEOS_FOLDER = os.path.join(os.path.dirname(__file__), "resizedVideos")
+TT_FINAL_VIDEO_FOLDER = os.path.join(os.path.dirname(__file__), "ttFinalVideo")
+os.makedirs(RESIZED_VIDEOS_FOLDER, exist_ok=True)
+os.makedirs(TT_FINAL_VIDEO_FOLDER, exist_ok=True)
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(MY_MUSIC_FOLDER, exist_ok=True)
 os.makedirs(VIDEO_FOLDER, exist_ok=True)
@@ -223,28 +229,98 @@ def render_tiktok():
         yield "data: ✅ Rendering zakończony!\n\n"
 
     return Response(generate_logs(), mimetype="text/event-stream")
-
-
 @app.route("/download", methods=["GET"])
 def download_result():
     # Pobranie ostatnio wygenerowanego pliku .mp4 w folderze ttFinalVideo
-    files = glob.glob("ttFinalVideo/*.mp4")
+    files = glob.glob(os.path.join(TT_FINAL_VIDEO_FOLDER, "*.mp4"))
     if not files:
-        return "Brak wygenerowanego pliku", 404
+        return jsonify({"error": "Brak wygenerowanego pliku"}), 404
     
-    latest_file = max(files, key=os.path.getctime)  # najnowszy plik
+    latest_file = max(files, key=os.path.getctime)  # Najnowszy plik
+
+    # Tworzymy tymczasową kopię pliku do wysłania
+    temp_dir = tempfile.gettempdir()
+    temp_file = os.path.join(temp_dir, f"TikTok_Final_{os.path.basename(latest_file)}")
+    shutil.copy2(latest_file, temp_file)
 
     @after_this_request
-    def remove_file(response):
+    def cleanup(response):
+        # Wyciszamy ostrzeżenie Pylance
+        # pylint: disable=unused-variable
         try:
-            os.remove(latest_file)
-            print(f"Usunięto plik po pobraniu: {latest_file}")
+            # Zakończenie wszystkich procesów test.py
+            for proc in psutil.process_iter(['name']):
+                if proc.info['name'].lower() in ['python.exe', 'pythonw.exe'] and 'test.py' in proc.cmdline():
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=3)  # Czekamy do 3 sekund na zakończenie
+                        print(f"Zakończono proces test.py: PID {proc.pid}")
+                    except psutil.Error as e:
+                        print(f"Błąd przy zakończeniu procesu test.py: {str(e)}")
+
+            # Usuwanie tymczasowego pliku
+            for attempt in range(3):  # Próbuj 3 razy
+                try:
+                    if os.path.exists(temp_file):
+                        os.remove(temp_file)
+                        print(f"Usunięto tymczasowy plik: {temp_file}")
+                    break
+                except PermissionError as e:
+                    print(f"Próba {attempt + 1}/3: Błąd usuwania tymczasowego pliku {temp_file}: {str(e)}")
+                    time.sleep(0.5)  # Czekaj 0.5 sekundy przed ponowną próbą
+                except Exception as e:
+                    print(f"Próba {attempt + 1}/3: Inny błąd przy usuwaniu tymczasowego pliku {temp_file}: {str(e)}")
+                    break
+
+            # Usuwanie oryginalnego pliku
+            for attempt in range(3):  # Próbuj 3 razy
+                try:
+                    if os.path.exists(latest_file):
+                        os.remove(latest_file)
+                        print(f"Usunięto plik po pobraniu: {latest_file}")
+                    break
+                except PermissionError as e:
+                    print(f"Próba {attempt + 1}/3: Błąd usuwania pliku {latest_file}: {str(e)}")
+                    time.sleep(0.5)  # Czekaj 0.5 sekundy przed ponowną próbą
+                except Exception as e:
+                    print(f"Próba {attempt + 1}/3: Inny błąd przy usuwaniu pliku {latest_file}: {str(e)}")
+                    break
+
+            # Lista folderów do wyczyszczenia
+            folders_to_clear = [
+                UPLOAD_FOLDER,  # music
+                RESIZED_VIDEOS_FOLDER,  # resizedVideos
+                THUMBNAIL_FOLDER,  # static/thumbnails
+                TT_FINAL_VIDEO_FOLDER,  # ttFinalVideo
+                VIDEO_FOLDER  # videos
+            ]
+
+            # Czyszczenie wszystkich plików w wymienionych folderach
+            for folder in folders_to_clear:
+                if os.path.exists(folder):
+                    for file in os.listdir(folder):
+                        file_path = os.path.join(folder, file)
+                        if os.path.isfile(file_path):
+                            for attempt in range(3):  # Próbuj 3 razy dla każdego pliku
+                                try:
+                                    os.unlink(file_path)
+                                    print(f"Usunięto plik z {folder}: {file_path}")
+                                    break
+                                except PermissionError as e:
+                                    print(f"Próba {attempt + 1}/3: Błąd usuwania pliku {file_path}: {str(e)}")
+                                    time.sleep(0.5)  # Czekaj 0.5 sekundy przed ponowną próbą
+                                except Exception as e:
+                                    print(f"Próba {attempt + 1}/3: Inny błąd przy usuwaniu pliku {file_path}: {str(e)}")
+                                    break
+                else:
+                    print(f"Folder {folder} nie istnieje, pomijam czyszczenie")
         except Exception as e:
-            print(f"Nie udało się usunąć pliku: {e}")
+            print(f"Błąd ogólny podczas czyszczenia po pobraniu: {str(e)}")
+        
         return response
 
-    # Wysyłamy plik do użytkownika
-    return send_file(latest_file, as_attachment=True, download_name="TikTok_Final.mp4")
+    # Wysyłamy tymczasowy plik do użytkownika
+    return send_file(temp_file, as_attachment=True, download_name="TikTok_Final.mp4")
 @app.route("/clear", methods=["POST"])
 def clear():
     try:
