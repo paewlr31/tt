@@ -59,7 +59,27 @@ def sanitize_filename(filename):
         save_path = os.path.join(folder, safe_name + ext.lower())
         counter += 1
     return safe_name + ext.lower()
-
+def sanitize_slajtMusic_files():
+    """Zastępuje spacje i znaki specjalne w nazwach plików w folderze slajtMusic."""
+    music_dir = os.path.join(os.getcwd(), "slajtMusic")
+    if not os.path.exists(music_dir):
+        print(f"Folder {music_dir} nie istnieje!")
+        return
+    
+    for filename in os.listdir(music_dir):
+        if filename.lower().endswith((".mp3", ".wav", ".ogg")):
+            # Zamień spacje i znaki specjalne na podkreślniki
+            safe_name = re.sub(r'[^a-zA-Z0-9.]', '_', filename).strip('_')
+            # Usuń wielokrotne podkreślniki
+            safe_name = re.sub(r'_+', '_', safe_name)
+            if safe_name != filename:
+                old_path = os.path.join(music_dir, filename)
+                new_path = os.path.join(music_dir, safe_name)
+                try:
+                    os.rename(old_path, new_path)
+                    print(f"Zmieniono nazwę pliku: {filename} -> {safe_name}")
+                except Exception as e:
+                    print(f"Błąd przy zmianie nazwy pliku {filename}: {str(e)}")
 def generate_thumbnail(video_path, thumbnail_path):
     """Generuje miniaturkę dla pliku wideo przy użyciu FFmpeg."""
     try:
@@ -551,4 +571,5 @@ def remove_from_my_music():
         return jsonify({"error": f"Błąd przy usuwaniu pliku: {str(e)}"}), 500
 
 if __name__ == "__main__":
+    sanitize_slajtMusic_files()
     app.run(debug=True)
