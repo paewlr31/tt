@@ -97,6 +97,20 @@ def generate_thumbnail(video_path, thumbnail_path):
     finally:
         terminate_ffmpeg_processes()
 
+def get_audio_duration(file_path):
+    """Zwraca długość pliku audio w sekundach przy użyciu FFmpeg."""
+    try:
+        probe = ffmpeg.probe(file_path)
+        duration = float(probe['format']['duration'])
+        print(f"Odczytano długość dla {file_path}: {duration}s")
+        return duration
+    except ffmpeg.Error as e:
+        print(f"Błąd FFmpeg przy odczycie długości dla {file_path}: {e.stderr.decode()}")
+        return 0
+    except Exception as e:
+        print(f"Inny błąd przy odczycie długości dla {file_path}: {str(e)}")
+        return 0
+
 @app.route("/")
 def index():
     return render_template("index.html")
@@ -123,16 +137,24 @@ def upload():
         print(f"Błąd przy czyszczeniu folderu music/: {e}")
 
     try:
+        # Zapisz plik tymczasowo, aby odczytać długość
+        with tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(safe_filename)[1]) as temp_file:
+            file.save(temp_file.name)
+            duration = get_audio_duration(temp_file.name)
+        
+        # Zapisz plik w docelowych lokalizacjach
         file.stream.seek(0)
         file.save(music_path)
         print(f"Zapisano plik do music/: {music_path}")
         file.stream.seek(0)
         file.save(my_music_path)
         print(f"Zapisano kopię pliku do myMusic/: {my_music_path}")
+        
         return jsonify({
             "path": f"/music/{safe_filename}",
             "original_name": file.filename,
-            "my_music_path": f"/myMusic/{safe_filename}"
+            "my_music_path": f"/myMusic/{safe_filename}",
+            "duration": duration  # Dodajemy długość do odpowiedzi
         })
     except Exception as e:
         print(f"Błąd zapisu pliku audio: {str(e)}")
@@ -470,10 +492,18 @@ def serve_slajt_music(filename):
 
 @app.route("/slajtMusic")
 def get_slajt_music_list():
-    music_dir = "slajtMusic"
-    files = [f for f in os.listdir(music_dir) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
-    print(f"Lista utworów z slajtMusic: {files}")
-    return jsonify(files)
+    music_dir = os.path.join(os.getcwd(), "slajtMusic")
+    try:
+        files = [f for f in os.listdir(music_dir) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
+        file_data = [
+            {"filename": f, "duration": get_audio_duration(os.path.join(music_dir, f))}
+            for f in files
+        ]
+        print(f"Lista utworów z slajtMusic: {file_data}")
+        return jsonify(file_data)
+    except Exception as e:
+        print(f"Błąd ładowania listy slajtMusic: {str(e)}")
+        return jsonify({"error": f"Błąd ładowania listy slajtMusic: {str(e)}"}), 500
 
 @app.route("/myMusic/<path:filename>")
 def serve_my_music(filename):
@@ -485,8 +515,12 @@ def serve_my_music(filename):
 def get_my_music_list():
     try:
         files = [f for f in os.listdir(MY_MUSIC_FOLDER) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
-        print(f"Lista utworów z myMusic/: {files}")
-        return jsonify(files)
+        file_data = [
+            {"filename": f, "duration": get_audio_duration(os.path.join(MY_MUSIC_FOLDER, f))}
+            for f in files
+        ]
+        print(f"Lista utworów z myMusic/: {file_data}")
+        return jsonify(file_data)
     except Exception as e:
         print(f"Błąd ładowania listy myMusic/: {str(e)}")
         return jsonify({"error": f"Błąd ładowania listy myMusic/: {str(e)}"}), 500

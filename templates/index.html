@@ -16,6 +16,14 @@
     .player-controls button, .add-music-btn, .add-video-btn, .tiktok-btn, .remove-btn, .clear-server-btn, .generate-tiktok-btn, .cancel-btn {
         border: none; border-radius: 5px; padding: 8px 12px; cursor: pointer; margin: 2px;
     }
+    td {
+    padding: 10px;
+    border-bottom: 1px solid #ddd;
+    max-width: 300px; /* Ograniczenie szerokości komórki */
+    white-space: nowrap; /* Zapobiega zawijaniu tekstu */
+    overflow: hidden; /* Ukrywa nadmiarowy tekst */
+    text-overflow: ellipsis; /* Dodaje wielokropek dla przyciętego tekstu */
+    }
     .add-music-btn, .add-video-btn { background: #9b59b6; color: white; }
     .add-music-btn:hover, .add-video-btn:hover { background: #8e44ad; }
     .tiktok-btn { background: #f39c12; color: white; }
@@ -93,7 +101,21 @@
     <button class="clear-server-btn" id="clear-server-btn">Wyczyść serwer</button>
     <div id="file-info">Nie wybrano pliku</div>
 </div>
-
+<!-- Player -->
+<div class="player-container">
+    <div class="current-track" id="current-track">Wybierz utwór z listy</div>
+    <div class="player-controls">
+        <button id="prev-btn" disabled>◀◀</button>
+        <button id="play-pause-btn" disabled>▶</button>
+        <button id="next-btn" disabled>▶▶</button>
+    </div>
+    <div class="progress-container" id="progress-container" style="background:#eee;height:8px;cursor:pointer;">
+        <div class="progress-bar" id="progress-bar" style="background:#3498db;height:100%;width:0%;"></div>
+    </div>
+    <div class="time-display">
+        <span id="current-time">0:00</span> / <span id="duration">0:00</span>
+    </div>
+</div>
 <!-- TikTok box -->
 <div class="tiktok-box" id="tiktok-box">
     <h2>Dodane do TikToka</h2>
@@ -151,21 +173,7 @@
     <a id="download-link" href="/download" style="display:none; margin-top:10px; color:blue;">⬇ Pobierz gotowego TikToka</a>
 </div>
 
-<!-- Player -->
-<div class="player-container">
-    <div class="current-track" id="current-track">Wybierz utwór z listy</div>
-    <div class="player-controls">
-        <button id="prev-btn" disabled>◀◀</button>
-        <button id="play-pause-btn" disabled>▶</button>
-        <button id="next-btn" disabled>▶▶</button>
-    </div>
-    <div class="progress-container" id="progress-container" style="background:#eee;height:8px;cursor:pointer;">
-        <div class="progress-bar" id="progress-bar" style="background:#3498db;height:100%;width:0%;"></div>
-    </div>
-    <div class="time-display">
-        <span id="current-time">0:00</span> / <span id="duration">0:00</span>
-    </div>
-</div>
+
 
 <!-- Playlist główna -->
 <div class="playlist-section">
@@ -177,7 +185,7 @@
         </div>
     </div>
     <table>
-        <thead><tr><th>Tytuł</th><th>Autor</th><th>Akcja</th></tr></thead>
+        <thead><tr><th>Tytuł</th><th>Autor</th><th>Długość</th><th>Akcja</th></tr></thead>
         <tbody id="playlist"></tbody>
     </table>
 </div>
@@ -186,7 +194,7 @@
 <div class="playlist-section">
     <h2>Dodane przeze mnie</h2>
     <table>
-        <thead><tr><th>Tytuł</th><th>Autor</th><th>Akcja</th></tr></thead>
+        <thead><tr><th>Tytuł</th><th>Autor</th><th>Długość</th><th>Akcja</th></tr></thead>
         <tbody id="my-playlist"></tbody>
     </table>
 </div>
@@ -430,7 +438,12 @@ function renderPlaylists() {
 
 function renderRow(track, container) {
     const row = document.createElement("tr");
-    row.innerHTML = `<td>${track.title}</td><td>${track.author}</td>`;
+    const displayTitle = track.title.length > 30 ? track.title.slice(0, 30) + "..." : track.title;
+    row.innerHTML = `
+        <td title="${track.title}">${displayTitle}</td>
+        <td>${track.author}</td>
+        <td>${track.duration ? formatTime(track.duration) : "Błąd odczytu"}</td>
+    `;
     const action = document.createElement("td");
     const playBtn = document.createElement("button");
     playBtn.textContent = (track.id === currentTrackId && isPlaying) ? "Stop" : "Start";
@@ -462,7 +475,6 @@ function renderRow(track, container) {
     row.appendChild(action);
     container.appendChild(row);
 }
-
 function playTrack(id) {
     const track = playlist.find(t => t.id === id);
     if (!track) {
@@ -748,86 +760,105 @@ fileInput.onchange = async (e) => {
         return;
     }
 
-    const tempAudio = document.createElement("audio");
-    tempAudio.src = URL.createObjectURL(file);
+    fileInfo.textContent = "Wybrano: " + file.name;
 
-    tempAudio.addEventListener("loadedmetadata", async () => {
-        const duration = tempAudio.duration;
-        if (duration > 60) {
-            alert(`Plik jest za długi (${Math.round(duration)}s). Maksymalna długość to 60 sekund.`);
-            fileInput.value = "";
-            fileInfo.textContent = "Nie wybrano pliku (za długi)";
-            return;
-        }
+    const formData = new FormData();
+    formData.append("file", file);
 
-        fileInfo.textContent = "Wybrano: " + file.name;
+    try {
+        const response = await fetch("/upload", {
+            method: "POST",
+            body: formData
+        });
 
-        const formData = new FormData();
-        formData.append("file", file);
-
-        try {
-            const response = await fetch("/upload", {
-                method: "POST",
-                body: formData
-            });
-
-            if (response.ok) {
-                const data = await response.json();
-                console.log("Dodano utwór, ścieżka:", data.my_music_path);
-                const newTrack = {
-                    id: Date.now(),
-                    title: file.name.replace(/\.[^/.]+$/, ""),
-                    author: "Ja",
-                    src: data.my_music_path,
-                    playCount: 0,
-                    addedDate: new Date(),
-                    my: true
-                };
-                playlist = playlist.filter(track => !track.my || track.src !== data.my_music_path);
-                playlist.unshift(newTrack);
-
-                tiktokTrackId = newTrack.id;
-                tiktokTrack.textContent = `${newTrack.title} - ${newTrack.author}`;
-                removeTikTokBtn.style.display = "inline-block";
-                tiktokBox.style.display = "block";
-                updateGenerateTikTokButton();
-                renderPlaylists();
-
-                const filename = data.my_music_path.split("/").pop();
-                const source_path = data.my_music_path;
+        if (response.ok) {
+            const data = await response.json();
+            console.log("Dodano utwór, ścieżka:", data.my_music_path);
+            const duration = data.duration || 0; // Odczyt długości z odpowiedzi serwera
+            if (duration > 60) {
+                alert(`Plik jest za długi (${Math.round(duration)}s). Maksymalna długość to 60 sekund.`);
+                fileInput.value = "";
+                fileInfo.textContent = "Nie wybrano pliku (za długi)";
                 try {
-                    const addResponse = await fetch("/add_to_music", {
+                    // Usuń plik z serwera, jeśli jest za długi
+                    await fetch("/remove_from_my_music", {
                         method: "POST",
                         headers: {
                             "Content-Type": "application/json"
                         },
                         body: JSON.stringify({
-                            filename: filename,
-                            source_path: source_path
+                            filename: data.my_music_path.split("/").pop()
                         })
                     });
-                    if (addResponse.ok) {
-                        const addData = await addResponse.json();
-                        console.log(addData.message);
-                    } else {
-                        const error = await addResponse.json();
-                        console.error("Błąd kopiowania do folderu music:", error);
-                        alert("Błąd przy kopiowaniu utworu do folderu music: " + (error.error || "Nieznany błąd"));
-                    }
+                    await fetch("/remove_from_music", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify({
+                            filename: data.my_music_path.split("/").pop()
+                        })
+                    });
                 } catch (error) {
-                    console.error("Błąd sieci przy kopiowaniu do folderu music:", error);
-                    alert("Błąd sieci przy kopiowaniu utworu: " + error.message);
+                    console.error("Błąd przy usuwaniu za długiego pliku:", error);
                 }
-            } else {
-                const error = await response.json();
-                console.error("Błąd wysyłania pliku:", error);
-                alert("Błąd przy wysyłaniu pliku: " + (error.error || "Nieznany błąd"));
+                return;
             }
-        } catch (error) {
-            console.error("Błąd sieci:", error);
-            alert("Błąd sieci podczas wysyłania pliku: " + error.message);
+
+            const newTrack = {
+                id: Date.now(),
+                title: file.name.replace(/\.[^/.]+$/, ""),
+                author: "Ja",
+                src: data.my_music_path,
+                playCount: 0,
+                addedDate: new Date(),
+                my: true,
+                duration: duration  // Użyj długości z odpowiedzi serwera
+            };
+            playlist = playlist.filter(track => !track.my || track.src !== data.my_music_path);
+            playlist.unshift(newTrack);
+
+            tiktokTrackId = newTrack.id;
+            tiktokTrack.textContent = `${newTrack.title} - ${newTrack.author} (Długość: ${formatTime(duration)})`;
+            removeTikTokBtn.style.display = "inline-block";
+            tiktokBox.style.display = "block";
+            updateGenerateTikTokButton();
+            renderPlaylists();
+
+            const filename = data.my_music_path.split("/").pop();
+            const source_path = data.my_music_path;
+            try {
+                const addResponse = await fetch("/add_to_music", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        filename: filename,
+                        source_path: source_path
+                    })
+                });
+                if (addResponse.ok) {
+                    const addData = await addResponse.json();
+                    console.log(addData.message);
+                } else {
+                    const error = await addResponse.json();
+                    console.error("Błąd kopiowania do folderu music:", error);
+                    alert("Błąd przy kopiowaniu utworu do folderu music: " + (error.error || "Nieznany błąd"));
+                }
+            } catch (error) {
+                console.error("Błąd sieci przy kopiowaniu do folderu music:", error);
+                alert("Błąd sieci przy kopiowaniu utworu: " + error.message);
+            }
+        } else {
+            const error = await response.json();
+            console.error("Błąd wysyłania pliku:", error);
+            alert("Błąd przy wysyłaniu pliku: " + (error.error || "Nieznany błąd"));
         }
-    });
+    } catch (error) {
+        console.error("Błąd sieci:", error);
+        alert("Błąd sieci podczas wysyłania pliku: " + error.message);
+    }
 };
 
 videoInput.onchange = async (e) => {
@@ -900,22 +931,25 @@ async function loadServerPlaylist() {
             return;
         }
         const files = await response.json();
-        playlist = [];
+        console.log("Pliki z /slajtMusic:", files); // Debugowanie
 
+        // Usuń tylko utwory z slajtMusic, zachowaj myMusic
+        playlist = playlist.filter(track => track.my);
         files.forEach(file => {
             playlist.push({
                 id: Date.now() + Math.random(),
-                title: file.replace(/\.[^/.]+$/, ""),
+                title: file.filename.replace(/\.[^/.]+$/, ""),
                 author: "Nieznany",
-                src: `/slajtMusic/${file}`,
+                src: `/slajtMusic/${file.filename}`,
                 playCount: 0,
                 addedDate: new Date(),
-                my: false
+                my: false,
+                duration: file.duration || 0
             });
         });
         renderPlaylists();
     } catch (error) {
-        console.error("Błąd ładowania playlisty:", error);
+        console.error("Błąd ładowania playlisty slajtMusic:", error);
     }
 }
 
@@ -943,15 +977,20 @@ async function loadMyMusic() {
             return;
         }
         const files = await response.json();
+        console.log("Pliki z /myMusic:", files); // Debugowanie
+
+        // Usuń tylko istniejące utwory z myMusic
+        playlist = playlist.filter(track => !track.my);
         files.forEach(file => {
             playlist.push({
                 id: Date.now() + Math.random(),
-                title: file.replace(/\.[^/.]+$/, ""),
+                title: file.filename.replace(/\.[^/.]+$/, ""),
                 author: "Ja",
-                src: `/myMusic/${file}`,
+                src: `/myMusic/${file.filename}`,
                 playCount: 0,
                 addedDate: new Date(),
-                my: true
+                my: true,
+                duration: file.duration || 0
             });
         });
         renderPlaylists();
@@ -960,10 +999,10 @@ async function loadMyMusic() {
     }
 }
 
-window.addEventListener("DOMContentLoaded", () => {
-    loadServerPlaylist();
-    loadMyMusic();
-    loadServerVideoPlaylist();
+window.addEventListener("DOMContentLoaded", async () => {
+    await loadMyMusic(); // Najpierw ładuj myMusic
+    await loadServerPlaylist(); // Potem slajtMusic
+    await loadServerVideoPlaylist();
 });
 </script>
 </body>
