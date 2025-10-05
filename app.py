@@ -441,17 +441,19 @@ def process_queue():
                 "--task_id", task_id,
                 "--text", tasks[task_id]["text"],
                 "--font", tasks[task_id]["font"],
-                "--font-size", tasks[task_id]["font_size"],
-                "--font-color", tasks[task_id]["font_color"]
+                "--font_size", tasks[task_id]["font_size"],
+                "--font_color", tasks[task_id]["font_color"]
             ]
+            print(f"Uruchamiam polecenie: {' '.join(cmd)}")
             render_process = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 universal_newlines=True,
-                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0
             )
             for line in render_process.stdout:
+                print(f"Log z test.py: {line.strip()}")
                 yield f"data: {json.dumps({'task_id': task_id, 'log': line.strip()})}\n\n"
             render_process.wait()
             if render_process.returncode == 0:
@@ -459,13 +461,18 @@ def process_queue():
                 output_files = glob.glob(os.path.join(tasks[task_id]["folders"]["final_video"], "*.mp4"))
                 if output_files:
                     tasks[task_id]["output_file"] = max(output_files, key=os.path.getctime)
+                    print(f"Zapisano plik wynikowy: {tasks[task_id]['output_file']}")
                 yield f"data: {json.dumps({'task_id': task_id, 'log': '✅ Rendering zakończony!', 'status': 'completed'})}\n\n"
             else:
                 tasks[task_id]["status"] = "failed"
-                yield f"data: {json.dumps({'task_id': task_id, 'log': f'[ERROR] Renderowanie zakończone z błędem, kod: {render_process.returncode}', 'status': 'failed'})}\n\n"
+                error_msg = f'[ERROR] Renderowanie zakończone z błędem, kod: {render_process.returncode}'
+                print(error_msg)
+                yield f"data: {json.dumps({'task_id': task_id, 'log': error_msg, 'status': 'failed'})}\n\n"
         except Exception as e:
             tasks[task_id]["status"] = "failed"
-            yield f"data: {json.dumps({'task_id': task_id, 'log': f'Błąd renderowania: {str(e)}', 'status': 'failed'})}\n\n"
+            error_msg = f'Błąd renderowania: {str(e)}'
+            print(error_msg)
+            yield f"data: {json.dumps({'task_id': task_id, 'log': error_msg, 'status': 'failed'})}\n\n"
         finally:
             terminate_ffmpeg_processes()
             render_process = None
@@ -476,7 +483,10 @@ def process_queue():
 def render_tiktok():
     """Dodaje zadanie renderowania do kolejki."""
     data = request.get_json()
-    task_id = data.get("task_id")
+    if not data or "task_id" not in data:
+        return jsonify({"error": "Brak task_id w danych"}), 400
+
+    task_id = data["task_id"]
     if task_id not in tasks:
         return jsonify({"error": "Nieprawidłowe ID zadania"}), 400
 
@@ -489,6 +499,7 @@ def render_tiktok():
     # Walidacja obecności plików
     video_files = tasks[task_id]["videos"]
     audio_file = tasks[task_id]["audio"]
+    print(f"Walidacja zadania {task_id}: filmy={video_files}, audio={audio_file}")
     if not video_files:
         return Response(f"data: {json.dumps({'task_id': task_id, 'log': '[ERROR] Brak filmów w folderze videos', 'status': 'failed'})}\n\n", mimetype="text/event-stream")
     if not audio_file:
@@ -497,6 +508,7 @@ def render_tiktok():
     def generate_logs():
         with queue_lock:
             render_queue.put(task_id)
+            print(f"Dodano zadanie {task_id} do kolejki renderowania")
             if current_task_id is None:
                 for log in process_queue():
                     yield log
