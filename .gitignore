@@ -6,6 +6,7 @@ resizedVideos/
 static/
 slajtMusic/
 myMusic/
+uploads/
 
 # Ignoruj konkretne duże pliki
 input.mp4
