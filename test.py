@@ -252,20 +252,24 @@ def remove_black_bars_and_resize(input_path, final_output_path, temp_file):
             pass
         raise
 
-def split_text_to_lines(fragment, max_words_per_line=3):
-    """Dzieli tekst na linie po max_words_per_line słów"""
-    words = fragment.split()
-    lines = []
-    for i in range(0, len(words), max_words_per_line):
-        lines.append(" ".join(words[i:i + max_words_per_line]))
-    return lines
+def sanitize_filename(filename, directory):
+    """Normalizuje nazwę pliku i dodaje unikalny znacznik, jeśli plik istnieje."""
+    name, ext = os.path.splitext(filename)
+    safe_name = re.sub(r'[^a-zA-Z0-9]', '_', name).strip('_')
+    safe_name = re.sub(r'_+', '_', safe_name)
+    new_filename = safe_name + ext.lower()
+    counter = 1
+    base_name = safe_name
+    while os.path.exists(os.path.join(directory, new_filename)):
+        new_filename = f"{base_name}_{counter}{ext.lower()}"
+        counter += 1
+    return new_filename
 
 def concatenate_videos_with_music(video_folder, audio_folder, output_folder, text="", font="Impact", font_size=60, font_color="#FFFFFF", stroke_color="black", stroke_width=2):
     """Skleja filmy z folderu z muzyką, synchronizując zmiany z bitami, i dodaje tekst"""
     try:
         print(f"Sklejanie filmów z folderu {video_folder} z muzyką z folderu {audio_folder}...")
         
-        # Pobierz listę filmów
         video_files = [
             f for f in os.listdir(video_folder)
             if os.path.isfile(os.path.join(video_folder, f)) and f.lower().endswith('.mp4')
@@ -274,7 +278,6 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
             print("[ERROR] Nie znaleziono filmów w folderze", video_folder)
             return
         
-        # Pobierz plik muzyczny
         audio_extensions = ('.mp3', '.wav')
         audio_files = [
             f for f in os.listdir(audio_folder)
@@ -286,14 +289,12 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
         audio_path = os.path.join(audio_folder, audio_files[0])
         print(f"Wybrano plik muzyczny: {audio_path}")
         
-        # Pobierz długość muzyki
         audio_duration = get_audio_duration(audio_path)
         if audio_duration is None:
             print("[ERROR] Nie udało się odczytać długości muzyki")
             return
         print(f"Długość muzyki: {audio_duration:.2f} sekund")
         
-        # Wykryj bity
         beat_times = detect_beats(audio_path)
         if not beat_times:
             print("[ERROR] Nie wykryto bitów w muzyce, używam domyślnych interwałów")
@@ -301,7 +302,6 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
         if beat_times[-1] < audio_duration:
             beat_times.append(audio_duration)
         
-        # Przygotuj listę klipów
         clips = []
         video_paths = [os.path.join(video_folder, f) for f in video_files]
         offsets = {path: 0.0 for path in video_paths}
@@ -331,10 +331,8 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
             offsets[src] = offset + duration
             print(f"Dodano segment: {os.path.basename(src)}, start={offset:.2f}s, duration={duration:.2f}s")
         
-        # Sklej klipy
         final_clip = concatenate_videoclips(clips, method="chain")
         
-        # Sprawdź długość finalnego wideo
         video_duration = final_clip.duration
         print(f"Długość finalnego wideo: {video_duration:.2f} sekund")
         if video_duration < audio_duration:
@@ -343,10 +341,8 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
         else:
             audio_clip = AudioFileClip(audio_path)
         
-        # Dodaj muzykę
         final_clip = final_clip.set_audio(audio_clip)
         
-        # Zapisz tymczasowy plik wideo
         temp_output = os.path.join(output_folder, "temp_concatenated.mp4")
         final_clip.write_videofile(
             temp_output,
@@ -358,7 +354,6 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
             temp_audiofile="temp-audio.m4a"
         )
         
-        # Zamknij klipy
         try:
             final_clip.close()
             audio_clip.close()
@@ -367,10 +362,9 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
         except Exception as e:
             print(f"Błąd przy zamykaniu klipów: {e}")
         
-        # Dodaj tekst za pomocą FFmpeg
-        output_path = os.path.join(output_folder, f"ttFinalVideo_{datetime.now().strftime('%Y%m%d_%H%M%S')}.mp4")
+        output_filename = sanitize_filename(f"ttFinalVideo_{datetime.now().strftime('%Y%m%d_%H%M%S')}.mp4", output_folder)
+        output_path = os.path.join(output_folder, output_filename)
         if text:
-            # Walidacja tekstu i podział na fragmenty
             text_fragments = [f.strip() for f in text.split("/")]
             non_empty_fragments = [f for f in text_fragments if f]
             fragment_count = len(non_empty_fragments) or 1
@@ -378,32 +372,27 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
             
             drawtext_filters = []
             current_time = 0
-            line_spacing = int(font_size * 1.2)  # Odstęp między liniami (1.2 * rozmiar czcionki)
+            line_spacing = int(font_size * 1.2)
             
             for fragment in text_fragments:
                 if not fragment:
                     current_time += fragment_duration
                     continue
                 
-                # Sprawdź liczbę słów i podziel na linie po 3 słów
                 word_count = len(fragment.split())
                 if word_count > 30:
                     print(f"[WARNING] Fragment '{fragment}' zawiera {word_count} słów, więcej niż limit 30")
                 
-                # Podziel tekst na linie
                 lines = split_text_to_lines(fragment, max_words_per_line=3)
                 print(f"Podzielono fragment na linie: {lines}")
                 
-                # Dla każdej linii stwórz osobny filtr drawtext
-                base_y = int(1920 * 2 / 3)  # Pozycja y dla pierwszej linii (2/3 wysokości wideo)
+                base_y = int(1920 * 2 / 3)
                 for i, line in enumerate(lines):
-                    # Escapowanie znaków specjalnych dla FFmpeg
                     escaped_line = line.replace("'", "''").replace(":", "\\:").replace("%", "\\%").replace(",", "\\,")
                     
-                    # Stylizacja czcionki dla każdej linii
                     drawtext = (
                         f"drawtext=text='{escaped_line}':"
-                        f"fontfile=/usr/share/fonts/truetype/msttcorefonts/Impact.ttf:"  # Ścieżka do czcionki
+                        f"fontfile=/usr/share/fonts/truetype/msttcorefonts/Impact.ttf:"
                         f"fontsize={font_size}:"
                         f"fontcolor={font_color}:"
                         f"borderw={stroke_width}:"
@@ -457,7 +446,6 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
                 .run()
             )
         
-        # Próba usunięcia pliku tymczasowego z opóźnieniem
         max_attempts = 5
         for attempt in range(1, max_attempts + 1):
             try:
@@ -468,7 +456,7 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
             except Exception as e:
                 print(f"Próba {attempt}/{max_attempts}: Błąd usuwania pliku {temp_output}: {e}")
                 if attempt < max_attempts:
-                    time.sleep(1)  # Czekaj 1 sekundę przed kolejną próbą
+                    time.sleep(1)
                 else:
                     print(f"Nie udało się usunąć pliku tymczasowego: {temp_output}")
         
@@ -482,8 +470,17 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
         print(f'Inny błąd przy sklejaniu: {e}')
         raise
 
+def split_text_to_lines(fragment, max_words_per_line=3):
+    """Dzieli tekst na linie po max_words_per_line słów"""
+    words = fragment.split()
+    lines = []
+    for i in range(0, len(words), max_words_per_line):
+        lines.append(" ".join(words[i:i + max_words_per_line]))
+    return lines
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Render TikTok video with optional text")
+    parser.add_argument("--tiktok_id", required=True, help="Unique ID for the TikTok")
     parser.add_argument("--text", default="", help="Text to overlay, separated by '/'")
     parser.add_argument("--font", default="Impact", help="Font name (e.g., Impact, Luckiest Guy, Anton, Comic Neue)")
     parser.add_argument("--font-size", default="60", help="Font size in pixels")
@@ -492,10 +489,12 @@ if __name__ == "__main__":
     parser.add_argument("--stroke-width", default="2", help="Stroke width in pixels (e.g., 2)")
     args = parser.parse_args()
 
-    input_folder = "videos"
-    output_folder = "resizedVideos"
-    audio_folder = "music"
-    final_output_folder = "ttFinalVideo"
+    uploads_base_folder = os.path.join(os.path.dirname(__file__), "uploads")
+    tiktok_folder = os.path.join(uploads_base_folder, args.tiktok_id)
+    input_folder = os.path.join(tiktok_folder, "videos")
+    output_folder = os.path.join(tiktok_folder, "resizedVideos")
+    audio_folder = os.path.join(tiktok_folder, "music")
+    final_output_folder = os.path.join(tiktok_folder, "ttFinalVideo")
     
     os.makedirs(output_folder, exist_ok=True)
     os.makedirs(final_output_folder, exist_ok=True)
@@ -514,7 +513,7 @@ if __name__ == "__main__":
     
     for idx, input_file in enumerate(input_files, 1):
         input_path = os.path.join(input_folder, input_file)
-        output_filename = os.path.splitext(input_file)[0] + "_tiktok.mp4"
+        output_filename = sanitize_filename(os.path.splitext(input_file)[0] + "_tiktok.mp4", output_folder)
         output_path = os.path.join(output_folder, output_filename)
         temp_file = f"temp_no_bars_{idx}.mp4"
         

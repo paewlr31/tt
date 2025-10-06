@@ -10,21 +10,13 @@ import tempfile
 import psutil
 import signal
 from flask import Flask, after_this_request, render_template, request, jsonify, send_from_directory, Response, send_file
+import uuid
 
 app = Flask(__name__)
 
-UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), "music")
-MY_MUSIC_FOLDER = os.path.join(os.path.dirname(__file__), "myMusic")
-VIDEO_FOLDER = os.path.join(os.path.dirname(__file__), "videos")
-THUMBNAIL_FOLDER = os.path.join(os.path.dirname(__file__), "static/thumbnails")
-RESIZED_VIDEOS_FOLDER = os.path.join(os.path.dirname(__file__), "resizedVideos")
-TT_FINAL_VIDEO_FOLDER = os.path.join(os.path.dirname(__file__), "ttFinalVideo")
-os.makedirs(RESIZED_VIDEOS_FOLDER, exist_ok=True)
-os.makedirs(TT_FINAL_VIDEO_FOLDER, exist_ok=True)
-os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-os.makedirs(MY_MUSIC_FOLDER, exist_ok=True)
-os.makedirs(VIDEO_FOLDER, exist_ok=True)
-os.makedirs(THUMBNAIL_FOLDER, exist_ok=True)
+# Główny folder uploads
+UPLOADS_BASE_FOLDER = os.path.join(os.path.dirname(__file__), "uploads")
+os.makedirs(UPLOADS_BASE_FOLDER, exist_ok=True)
 
 # Przechowujemy proces renderowania
 render_process = None
@@ -46,19 +38,25 @@ def terminate_ffmpeg_processes():
     except Exception as e:
         print(f"Błąd ogólny przy zamykaniu procesów FFmpeg: {str(e)}")
 
-def sanitize_filename(filename):
+def sanitize_filename(filename, directory):
     """Normalizuje nazwę pliku i dodaje unikalny znacznik, jeśli plik istnieje."""
     name, ext = os.path.splitext(filename)
     safe_name = re.sub(r'[^a-zA-Z0-9]', '_', name).strip('_')
-    base_name = safe_name
+    safe_name = re.sub(r'_+', '_', safe_name)
+    new_filename = safe_name + ext.lower()
     counter = 1
-    folder = VIDEO_FOLDER if ext.lower() in ['.mp4', '.avi', '.webm', '.mov'] else UPLOAD_FOLDER
-    save_path = os.path.join(folder, safe_name + ext.lower())
-    while os.path.exists(save_path):
-        safe_name = f"{base_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{counter}"
-        save_path = os.path.join(folder, safe_name + ext.lower())
+    base_name = safe_name
+    while os.path.exists(os.path.join(directory, new_filename)):
+        new_filename = f"{base_name}_{counter}{ext.lower()}"
         counter += 1
-    return safe_name + ext.lower()
+    return new_filename
+
+def is_filename_sanitized(filename):
+    """Sprawdza, czy nazwa pliku jest już bezpieczna (zawiera tylko dozwolone znaki)."""
+    name, ext = os.path.splitext(filename)
+    safe_name = re.sub(r'[^a-zA-Z0-9]', '_', name).strip('_')
+    safe_name = re.sub(r'_+', '_', safe_name)
+    return filename == safe_name + ext.lower()
 
 def sanitize_slajtMusic_files():
     """Zastępuje spacje i znaki specjalne w nazwach plików w folderze slajtMusic."""
@@ -69,10 +67,10 @@ def sanitize_slajtMusic_files():
     
     for filename in os.listdir(music_dir):
         if filename.lower().endswith((".mp3", ".wav", ".ogg")):
-            # Zamień spacje i znaki specjalne na podkreślniki
-            safe_name = re.sub(r'[^a-zA-Z0-9.]', '_', filename).strip('_')
-            # Usuń wielokrotne podkreślniki
-            safe_name = re.sub(r'_+', '_', safe_name)
+            if is_filename_sanitized(filename):
+                print(f"Pomijam plik {filename} - nazwa jest już bezpieczna")
+                continue
+            safe_name = sanitize_filename(filename, music_dir)
             if safe_name != filename:
                 old_path = os.path.join(music_dir, filename)
                 new_path = os.path.join(music_dir, safe_name)
@@ -81,6 +79,8 @@ def sanitize_slajtMusic_files():
                     print(f"Zmieniono nazwę pliku: {filename} -> {safe_name}")
                 except Exception as e:
                     print(f"Błąd przy zmianie nazwy pliku {filename}: {str(e)}")
+            else:
+                print(f"Pomijam plik {filename} - nazwa nie wymaga zmiany")
 
 def generate_thumbnail(video_path, thumbnail_path):
     """Generuje miniaturkę dla pliku wideo przy użyciu FFmpeg."""
@@ -113,12 +113,26 @@ def get_audio_duration(file_path):
         print(f"Inny błąd przy odczycie długości dla {file_path}: {str(e)}")
         return 0
 
+def create_tiktok_folders(tiktok_id):
+    """Tworzy strukturę folderów dla danego TikToka."""
+    tiktok_folder = os.path.join(UPLOADS_BASE_FOLDER, tiktok_id)
+    folders = {
+        'music': os.path.join(tiktok_folder, "music"),
+        'resizedVideos': os.path.join(tiktok_folder, "resizedVideos"),
+        'thumbnails': os.path.join(tiktok_folder, "static/thumbnails"),
+        'videos': os.path.join(tiktok_folder, "videos"),
+        'ttFinalVideo': os.path.join(tiktok_folder, "ttFinalVideo"),
+    }
+    for folder in folders.values():
+        os.makedirs(folder, exist_ok=True)
+    return folders
+
 @app.route("/")
 def index():
     return render_template("index.html")
 
-@app.route("/upload", methods=["POST"])
-def upload():
+@app.route("/upload/<tiktok_id>", methods=["POST"])
+def upload(tiktok_id):
     if "file" not in request.files:
         return jsonify({"error": "Brak pliku"}), 400
     file = request.files["file"]
@@ -127,43 +141,42 @@ def upload():
     if not file.mimetype.startswith("audio/"):
         return jsonify({"error": "Plik musi być audio (mp3, wav, ogg)"}), 400
 
-    safe_filename = sanitize_filename(file.filename)
-    music_path = os.path.join(UPLOAD_FOLDER, safe_filename)
-    my_music_path = os.path.join(MY_MUSIC_FOLDER, safe_filename)
+    folders = create_tiktok_folders(tiktok_id)
+    safe_filename = sanitize_filename(file.filename, folders['music'])
+    music_path = os.path.join(folders['music'], safe_filename)
+    my_music_path = os.path.join(os.path.dirname(__file__), "myMusic", safe_filename)
 
     try:
-        for f in os.listdir(UPLOAD_FOLDER):
-            os.remove(os.path.join(UPLOAD_FOLDER, f))
-            print(f"Usunięto poprzedni plik z music/: {f}")
+        for f in os.listdir(folders['music']):
+            os.remove(os.path.join(folders['music'], f))
+            print(f"Usunięto poprzedni plik z {folders['music']}: {f}")
     except Exception as e:
-        print(f"Błąd przy czyszczeniu folderu music/: {e}")
+        print(f"Błąd przy czyszczeniu folderu {folders['music']}: {e}")
 
     try:
-        # Zapisz plik tymczasowo, aby odczytać długość
         with tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(safe_filename)[1]) as temp_file:
             file.save(temp_file.name)
             duration = get_audio_duration(temp_file.name)
         
-        # Zapisz plik w docelowych lokalizacjach
         file.stream.seek(0)
         file.save(music_path)
-        print(f"Zapisano plik do music/: {music_path}")
+        print(f"Zapisano plik do {music_path}")
         file.stream.seek(0)
         file.save(my_music_path)
         print(f"Zapisano kopię pliku do myMusic/: {my_music_path}")
         
         return jsonify({
-            "path": f"/music/{safe_filename}",
+            "path": f"/uploads/{tiktok_id}/music/{safe_filename}",
             "original_name": file.filename,
             "my_music_path": f"/myMusic/{safe_filename}",
-            "duration": duration  # Dodajemy długość do odpowiedzi
+            "duration": duration
         })
     except Exception as e:
         print(f"Błąd zapisu pliku audio: {str(e)}")
         return jsonify({"error": f"Błąd zapisu pliku: {str(e)}"}), 500
 
-@app.route("/upload_video", methods=["POST"])
-def upload_video():
+@app.route("/upload_video/<tiktok_id>", methods=["POST"])
+def upload_video(tiktok_id):
     if "file" not in request.files:
         return jsonify({"error": "Brak pliku"}), 400
     file = request.files["file"]
@@ -172,34 +185,37 @@ def upload_video():
     if not file.mimetype in ["video/mp4", "video/avi", "video/webm", "video/quicktime"]:
         return jsonify({"error": "Plik musi być wideo (mp4, avi, webm, mov)"}), 400
     
-    safe_filename = sanitize_filename(file.filename)
-    save_path = os.path.join(VIDEO_FOLDER, safe_filename)
-    thumbnail_filename = f"{safe_filename}.jpg"
-    thumbnail_path = os.path.join(THUMBNAIL_FOLDER, thumbnail_filename)
+    folders = create_tiktok_folders(tiktok_id)
+    safe_filename = sanitize_filename(file.filename, folders['videos'])
+    save_path = os.path.join(folders['videos'], safe_filename)
+    thumbnail_filename = f"{os.path.splitext(safe_filename)[0]}.jpg"
+    thumbnail_path = os.path.join(folders['thumbnails'], thumbnail_filename)
+    
     try:
         file.save(save_path)
         print(f"Zapisano plik wideo: {save_path}")
         thumbnail_success = generate_thumbnail(save_path, thumbnail_path)
-        thumbnail_url = f"/static/thumbnails/{thumbnail_filename}" if thumbnail_success and os.path.exists(thumbnail_path) else "/static/placeholder.jpg"
+        thumbnail_url = f"/uploads/{tiktok_id}/static/thumbnails/{thumbnail_filename}" if thumbnail_success and os.path.exists(thumbnail_path) else "/static/placeholder.jpg"
         print(f"Thumbnail URL: {thumbnail_url} dla pliku {safe_filename}")
-        return jsonify({"path": f"/videos/{safe_filename}", "thumbnail": thumbnail_url, "original_name": file.filename})
+        return jsonify({"path": f"/uploads/{tiktok_id}/videos/{safe_filename}", "thumbnail": thumbnail_url, "original_name": file.filename})
     except Exception as e:
         print(f"Błąd zapisu pliku wideo: {str(e)}")
         return jsonify({"error": f"Błąd zapisu pliku: {str(e)}"}), 500
 
-@app.route("/remove_thumbnail", methods=["POST"])
-def remove_thumbnail():
+@app.route("/remove_thumbnail/<tiktok_id>", methods=["POST"])
+def remove_thumbnail(tiktok_id):
     data = request.get_json()
     if not data or "filename" not in data:
         return jsonify({"error": "Brak nazwy pliku miniaturki"}), 400
     
+    folders = create_tiktok_folders(tiktok_id)
     filename = data["filename"]
     video_filename = data.get("video_filename")
-    thumbnail_path = os.path.join(THUMBNAIL_FOLDER, filename)
+    thumbnail_path = os.path.join(folders['thumbnails'], filename)
     failed_files = []
 
     if video_filename:
-        video_path = os.path.join(VIDEO_FOLDER, video_filename)
+        video_path = os.path.join(folders['videos'], video_filename)
         if os.path.exists(video_path):
             for attempt in range(5):
                 try:
@@ -233,57 +249,62 @@ def remove_thumbnail():
         return jsonify({"error": "Nie udało się usunąć niektórych plików", "failed_files": failed_files}), 500
     return jsonify({"message": f"Usunięto pliki: {filename}" + (f" i {video_filename}" if video_filename else "")}), 200
 
-@app.route("/playlist")
-def playlist():
+@app.route("/playlist/<tiktok_id>")
+def playlist(tiktok_id):
+    folders = create_tiktok_folders(tiktok_id)
     try:
-        files = [f for f in os.listdir(UPLOAD_FOLDER) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
-        print(f"Playlist audio: {files}")
+        files = [f for f in os.listdir(folders['music']) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
+        print(f"Playlist audio dla TikToka {tiktok_id}: {files}")
         return jsonify(files)
     except Exception as e:
-        print(f"Błąd ładowania playlisty audio: {str(e)}")
+        print(f"Błąd ładowania playlisty audio dla TikToka {tiktok_id}: {str(e)}")
         return jsonify({"error": f"Błąd ładowania playlisty: {str(e)}"}), 500
 
-@app.route("/video_playlist")
-def video_playlist():
+@app.route("/video_playlist/<tiktok_id>")
+def video_playlist(tiktok_id):
+    folders = create_tiktok_folders(tiktok_id)
     try:
-        files = [f for f in os.listdir(VIDEO_FOLDER) if f.lower().endswith((".mp4", ".avi", ".webm", ".mov"))]
-        print(f"Playlist wideo: {files}")
+        files = [f for f in os.listdir(folders['videos']) if f.lower().endswith((".mp4", ".avi", ".webm", ".mov"))]
+        print(f"Playlist wideo dla TikToka {tiktok_id}: {files}")
         return jsonify(files)
     except Exception as e:
-        print(f"Błąd ładowania playlisty wideo: {str(e)}")
+        print(f"Błąd ładowania playlisty wideo dla TikToka {tiktok_id}: {str(e)}")
         return jsonify({"error": f"Błąd ładowania playlisty: {str(e)}"}), 500
 
-@app.route("/music/<path:filename>")
-def serve_music(filename):
+@app.route("/uploads/<tiktok_id>/music/<path:filename>")
+def serve_music(tiktok_id, filename):
+    folders = create_tiktok_folders(tiktok_id)
     try:
-        print(f"Żądanie pliku audio: {filename}")
-        return send_from_directory(UPLOAD_FOLDER, filename)
+        print(f"Żądanie pliku audio dla TikToka {tiktok_id}: {filename}")
+        return send_from_directory(folders['music'], filename)
     except Exception as e:
-        print(f"Błąd serwowania pliku audio {filename}: {str(e)}")
+        print(f"Błąd serwowania pliku audio {filename} dla TikToka {tiktok_id}: {str(e)}")
         return jsonify({"error": f"Nie znaleziono pliku: {filename}"}), 404
 
-@app.route("/videos/<path:filename>")
-def serve_video(filename):
+@app.route("/uploads/<tiktok_id>/videos/<path:filename>")
+def serve_video(tiktok_id, filename):
+    folders = create_tiktok_folders(tiktok_id)
     try:
-        print(f"Żądanie pliku wideo: {filename}")
-        return send_from_directory(VIDEO_FOLDER, filename)
+        print(f"Żądanie pliku wideo dla TikToka {tiktok_id}: {filename}")
+        return send_from_directory(folders['videos'], filename)
     except Exception as e:
-        print(f"Błąd serwowania pliku wideo {filename}: {str(e)}")
+        print(f"Błąd serwowania pliku wideo {filename} dla TikToka {tiktok_id}: {str(e)}")
         return jsonify({"error": f"Nie znaleziono pliku: {filename}"}), 404
 
-@app.route("/static/thumbnails/<path:filename>")
-def serve_thumbnail(filename):
+@app.route("/uploads/<tiktok_id>/static/thumbnails/<path:filename>")
+def serve_thumbnail(tiktok_id, filename):
+    folders = create_tiktok_folders(tiktok_id)
     try:
-        print(f"Żądanie miniaturki: {filename}")
-        return send_from_directory(THUMBNAIL_FOLDER, filename)
+        print(f"Żądanie miniaturki dla TikToka {tiktok_id}: {filename}")
+        return send_from_directory(folders['thumbnails'], filename)
     except Exception as e:
-        print(f"Błąd serwowania miniaturki {filename}: {str(e)}")
+        print(f"Błąd serwowania miniaturki {filename} dla TikToka {tiktok_id}: {str(e)}")
         return jsonify({"error": f"Nie znaleziono miniaturki: {filename}"}), 404
 
-@app.route("/render", methods=["GET"])
-def render_tiktok():
+@app.route("/render/<tiktok_id>", methods=["GET"])
+def render_tiktok(tiktok_id):
     global render_process
-    # Pobierz parametry z żądania
+    folders = create_tiktok_folders(tiktok_id)
     text = request.args.get("text", "")
     font = request.args.get("font", "Impact")
     font_size = request.args.get("fontSize", "60")
@@ -291,20 +312,19 @@ def render_tiktok():
     stroke_color = request.args.get("strokeColor", "black")
     stroke_width = request.args.get("strokeWidth", "2")
 
-    # Walidacja obecności plików
-    video_files = [f for f in os.listdir(VIDEO_FOLDER) if f.lower().endswith((".mp4", ".avi", ".webm", ".mov"))]
-    audio_files = [f for f in os.listdir(UPLOAD_FOLDER) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
+    video_files = [f for f in os.listdir(folders['videos']) if f.lower().endswith((".mp4", ".avi", ".webm", ".mov"))]
+    audio_files = [f for f in os.listdir(folders['music']) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
     if not video_files:
-        return Response("data: [ERROR] Brak filmów w folderze videos\n\n", mimetype="text/event-stream")
+        return Response(f"data: [ERROR] Brak filmów w folderze {folders['videos']}\n\n", mimetype="text/event-stream")
     if not audio_files:
-        return Response("data: [ERROR] Brak muzyki w folderze music\n\n", mimetype="text/event-stream")
+        return Response(f"data: [ERROR] Brak muzyki w folderze {folders['music']}\n\n", mimetype="text/event-stream")
 
     def generate_logs():
         global render_process
         try:
-            # Uruchom test.py z parametrami
             cmd = [
                 "python", "test.py",
+                "--tiktok_id", tiktok_id,
                 "--text", text,
                 "--font", font,
                 "--font-size", font_size,
@@ -312,7 +332,7 @@ def render_tiktok():
                 "--stroke-color", stroke_color,
                 "--stroke-width", stroke_width
             ]
-            print(f"Uruchamiam test.py z komendą: {' '.join(cmd)}")
+            print(f"Uruchamiam test.py dla TikToka {tiktok_id} z komendą: {' '.join(cmd)}")
             render_process = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -329,7 +349,7 @@ def render_tiktok():
             else:
                 yield f"data: [ERROR] Renderowanie zakończone z błędem, kod: {render_process.returncode}\n\n"
         except Exception as e:
-            print(f"Błąd podczas renderowania: {str(e)}")
+            print(f"Błąd podczas renderowania dla TikToka {tiktok_id}: {str(e)}")
             yield f"data: Błąd renderowania: {str(e)}\n\n"
         finally:
             terminate_ffmpeg_processes()
@@ -367,9 +387,10 @@ def cancel_render():
         terminate_ffmpeg_processes()
         return jsonify({"error": f"Błąd ogólny: {str(e)}"}), 500
 
-@app.route("/download", methods=["GET"])
-def download_result():
-    files = glob.glob(os.path.join(TT_FINAL_VIDEO_FOLDER, "*.mp4"))
+@app.route("/download/<tiktok_id>", methods=["GET"])
+def download_result(tiktok_id):
+    folders = create_tiktok_folders(tiktok_id)
+    files = glob.glob(os.path.join(folders['ttFinalVideo'], "*.mp4"))
     if not files:
         return jsonify({"error": "Brak wygenerowanego pliku"}), 404
     
@@ -395,44 +416,11 @@ def download_result():
                     print(f"Próba {attempt + 1}/5: Inny błąd przy usuwaniu pliku {temp_file}: {str(e)}")
                     break
 
-            for attempt in range(5):
-                try:
-                    if os.path.exists(latest_file):
-                        os.remove(latest_file)
-                        print(f"Usunięto plik po pobraniu: {latest_file}")
-                    break
-                except PermissionError as e:
-                    print(f"Próba {attempt + 1}/5: Błąd usuwania pliku {latest_file}: {str(e)}")
-                    time.sleep(1)
-                except Exception as e:
-                    print(f"Próba {attempt + 1}/5: Inny błąd przy usuwaniu pliku {latest_file}: {str(e)}")
-                    break
+            tiktok_folder = os.path.join(UPLOADS_BASE_FOLDER, tiktok_id)
+            if os.path.exists(tiktok_folder):
+                shutil.rmtree(tiktok_folder)
+                print(f"Usunięto folder TikToka: {tiktok_folder}")
 
-            folders_to_clear = [
-                UPLOAD_FOLDER,
-                RESIZED_VIDEOS_FOLDER,
-                THUMBNAIL_FOLDER,
-                TT_FINAL_VIDEO_FOLDER,
-                VIDEO_FOLDER
-            ]
-            for folder in folders_to_clear:
-                if os.path.exists(folder):
-                    for file in os.listdir(folder):
-                        file_path = os.path.join(folder, file)
-                        if os.path.isfile(file_path):
-                            for attempt in range(5):
-                                try:
-                                    os.unlink(file_path)
-                                    print(f"Usunięto plik z {folder}: {file_path}")
-                                    break
-                                except PermissionError as e:
-                                    print(f"Próba {attempt + 1}/5: Błąd usuwania pliku {file_path}: {str(e)}")
-                                    time.sleep(1)
-                                    if attempt == 4:
-                                        terminate_ffmpeg_processes()
-                                except Exception as e:
-                                    print(f"Próba {attempt + 1}/5: Inny błąd przy usuwaniu pliku {file_path}: {str(e)}")
-                                    break
         except Exception as e:
             print(f"Błąd ogólny podczas czyszczenia po pobraniu: {str(e)}")
         
@@ -440,57 +428,47 @@ def download_result():
 
     return send_file(temp_file, as_attachment=True, download_name="TikTok_Final.mp4")
 
-@app.route("/clear", methods=["POST"])
-def clear():
-    folders_to_clear = [
-        UPLOAD_FOLDER,
-        RESIZED_VIDEOS_FOLDER,
-        THUMBNAIL_FOLDER,
-        TT_FINAL_VIDEO_FOLDER,
-        VIDEO_FOLDER
-    ]
+@app.route("/clear/<tiktok_id>", methods=["POST"])
+def clear(tiktok_id):
+    tiktok_folder = os.path.join(UPLOADS_BASE_FOLDER, tiktok_id)
     failed_files = []
 
     try:
         terminate_ffmpeg_processes()
-        for folder in folders_to_clear:
-            if os.path.exists(folder):
-                for file in os.listdir(folder):
-                    file_path = os.path.join(folder, file)
-                    if os.path.isfile(file_path):
-                        for attempt in range(5):
-                            try:
-                                os.unlink(file_path)
-                                print(f"Usunięto plik z {folder}: {file_path}")
-                                break
-                            except PermissionError as e:
-                                print(f"Próba {attempt + 1}/5: Błąd usuwania pliku {file_path}: {str(e)}")
-                                time.sleep(1)
-                                if attempt == 4:
-                                    terminate_ffmpeg_processes()
-                                    try:
-                                        os.unlink(file_path)
-                                        print(f"Usunięto plik z {folder} po zamknięciu FFmpeg: {file_path}")
-                                    except Exception as e:
-                                        print(f"Ostateczny błąd usuwania pliku {file_path}: {str(e)}")
-                                        failed_files.append(file_path)
-                            except Exception as e:
-                                print(f"Próba {attempt + 1}/5: Inny błąd przy usuwaniu pliku {file_path}: {str(e)}")
-                                failed_files.append(file_path)
-                                break
-            else:
-                print(f"Folder {folder} nie istnieje, pomijam czyszczenie")
+        if os.path.exists(tiktok_folder):
+            for attempt in range(5):
+                try:
+                    shutil.rmtree(tiktok_folder)
+                    print(f"Usunięto cały folder TikToka: {tiktok_folder}")
+                    break
+                except PermissionError as e:
+                    print(f"Próba {attempt + 1}/5: Błąd usuwania folderu {tiktok_folder}: {str(e)}")
+                    time.sleep(1)
+                    if attempt == 4:
+                        terminate_ffmpeg_processes()
+                        try:
+                            shutil.rmtree(tiktok_folder)
+                            print(f"Usunięto folder {tiktok_folder} po zamknięciu FFmpeg")
+                        except Exception as e:
+                            print(f"Ostateczny błąd usuwania folderu {tiktok_folder}: {str(e)}")
+                            failed_files.append(tiktok_folder)
+                except Exception as e:
+                    print(f"Próba {attempt + 1}/5: Inny błąd przy usuwaniu folderu {tiktok_folder}: {str(e)}")
+                    failed_files.append(tiktok_folder)
+                    break
+        else:
+            print(f"Folder {tiktok_folder} nie istnieje, pomijam czyszczenie")
 
         if failed_files:
             return jsonify({
-                "error": "Nie udało się usunąć niektórych plików",
+                "error": "Nie udało się usunąć folderu TikToka",
                 "failed_files": failed_files
             }), 500
-        return jsonify({"message": "Foldery music, resizedVideos, thumbnails, ttFinalVideo i videos wyczyszczone!"})
+        return jsonify({"message": f"Folder TikToka {tiktok_id} został usunięty!"})
 
     except Exception as e:
-        print(f"Błąd podczas czyszczenia: {str(e)}")
-        return jsonify({"error": f"Błąd podczas czyszczenia: {str(e)}"}), 500
+        print(f"Błąd podczas usuwania folderu dla TikToka {tiktok_id}: {str(e)}")
+        return jsonify({"error": f"Błąd podczas usuwania folderu: {str(e)}"}), 500
 
 @app.route("/slajtMusic/<path:filename>")
 def serve_slajt_music(filename):
@@ -521,10 +499,11 @@ def serve_my_music(filename):
 
 @app.route("/myMusic")
 def get_my_music_list():
+    music_dir = os.path.join(os.getcwd(), "myMusic")
     try:
-        files = [f for f in os.listdir(MY_MUSIC_FOLDER) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
+        files = [f for f in os.listdir(music_dir) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
         file_data = [
-            {"filename": f, "duration": get_audio_duration(os.path.join(MY_MUSIC_FOLDER, f))}
+            {"filename": f, "duration": get_audio_duration(os.path.join(music_dir, f))}
             for f in files
         ]
         print(f"Lista utworów z myMusic/: {file_data}")
@@ -533,12 +512,13 @@ def get_my_music_list():
         print(f"Błąd ładowania listy myMusic/: {str(e)}")
         return jsonify({"error": f"Błąd ładowania listy myMusic/: {str(e)}"}), 500
 
-@app.route("/add_to_music", methods=["POST"])
-def add_to_music():
+@app.route("/add_to_music/<tiktok_id>", methods=["POST"])
+def add_to_music(tiktok_id):
     data = request.get_json()
     if not data or "filename" not in data or "source_path" not in data:
         return jsonify({"error": "Brak wymaganych danych: filename i source_path"}), 400
 
+    folders = create_tiktok_folders(tiktok_id)
     filename = data["filename"]
     source_path = data["source_path"]
 
@@ -554,39 +534,40 @@ def add_to_music():
         return jsonify({"error": f"Plik {filename} nie istnieje w folderze źródłowym"}), 404
 
     try:
-        for f in os.listdir(UPLOAD_FOLDER):
-            file_path = os.path.join(UPLOAD_FOLDER, f)
+        for f in os.listdir(folders['music']):
+            file_path = os.path.join(folders['music'], f)
             if os.path.isfile(file_path):
                 os.remove(file_path)
-                print(f"Usunięto poprzedni plik z music/: {f}")
+                print(f"Usunięto poprzedni plik z {folders['music']}: {f}")
     except Exception as e:
-        print(f"Błąd przy czyszczeniu folderu music/: {e}")
+        print(f"Błąd przy czyszczeniu folderu {folders['music']}: {e}")
         return jsonify({"error": f"Błąd przy czyszczeniu folderu music: {str(e)}"}), 500
 
-    destination_path = os.path.join(UPLOAD_FOLDER, filename)
+    destination_path = os.path.join(folders['music'], filename)
     try:
         shutil.copy2(source_file, destination_path)
-        print(f"Skopiowano plik do music/: {destination_path}")
-        return jsonify({"message": f"Plik {filename} dodano do folderu music", "path": f"/music/{filename}"})
+        print(f"Skopiowano plik do {folders['music']}: {destination_path}")
+        return jsonify({"message": f"Plik {filename} dodano do folderu music", "path": f"/uploads/{tiktok_id}/music/{filename}"})
     except Exception as e:
         print(f"Błąd kopiowania pliku {filename}: {str(e)}")
         return jsonify({"error": f"Błąd kopiowania pliku: {str(e)}"}), 500
 
-@app.route("/remove_from_music", methods=["POST"])
-def remove_from_music():
+@app.route("/remove_from_music/<tiktok_id>", methods=["POST"])
+def remove_from_music(tiktok_id):
     data = request.get_json()
     if not data or "filename" not in data:
         return jsonify({"error": "Brak nazwy pliku"}), 400
 
+    folders = create_tiktok_folders(tiktok_id)
     filename = data["filename"]
-    file_path = os.path.join(UPLOAD_FOLDER, filename)
+    file_path = os.path.join(folders['music'], filename)
 
     if not os.path.exists(file_path):
         return jsonify({"message": f"Plik {filename} nie istnieje w folderze music"}), 200
 
     try:
         os.remove(file_path)
-        print(f"Usunięto plik z music/: {file_path}")
+        print(f"Usunięto plik z {folders['music']}: {file_path}")
         return jsonify({"message": f"Plik {filename} usunięto z folderu music"})
     except Exception as e:
         print(f"Błąd przy usuwaniu pliku {filename} z folderu music: {str(e)}")
@@ -599,7 +580,7 @@ def remove_from_my_music():
         return jsonify({"error": "Brak nazwy pliku"}), 400
 
     filename = data["filename"]
-    file_path = os.path.join(MY_MUSIC_FOLDER, filename)
+    file_path = os.path.join(os.path.dirname(__file__), "myMusic", filename)
 
     if not os.path.exists(file_path):
         return jsonify({"message": f"Plik {filename} nie istnieje w folderze myMusic"}), 200
@@ -611,6 +592,12 @@ def remove_from_my_music():
     except Exception as e:
         print(f"Błąd przy usuwaniu pliku {filename} z folderu myMusic: {str(e)}")
         return jsonify({"error": f"Błąd przy usuwaniu pliku: {str(e)}"}), 500
+
+@app.route("/create_tiktok", methods=["POST"])
+def create_tiktok():
+    tiktok_id = str(uuid.uuid4())
+    create_tiktok_folders(tiktok_id)
+    return jsonify({"tiktok_id": tiktok_id})
 
 if __name__ == "__main__":
     sanitize_slajtMusic_files()
