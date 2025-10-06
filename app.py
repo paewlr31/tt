@@ -25,7 +25,7 @@ def terminate_ffmpeg_processes():
     """Zamyka wszystkie procesy FFmpeg działające w systemie."""
     try:
         for proc in psutil.process_iter(['name', 'cmdline']):
-            if proc.info['name'].lower() in ['ffmpeg.exe', 'ffmpeg'] and proc.is_running():
+            if proc.info['name'].lower() in ['ffmpeg', 'ffmpeg.exe'] and proc.is_running():
                 try:
                     proc.terminate()
                     proc.wait(timeout=3)
@@ -430,45 +430,62 @@ def download_result(tiktok_id):
 
 @app.route("/clear/<tiktok_id>", methods=["POST"])
 def clear(tiktok_id):
-    tiktok_folder = os.path.join(UPLOADS_BASE_FOLDER, tiktok_id)
-    failed_files = []
-
+    """Usuwa całą zawartość folderu uploads, bez wyjątków."""
     try:
+        # Zakończ wszystkie procesy FFmpeg przed usuwaniem
         terminate_ffmpeg_processes()
-        if os.path.exists(tiktok_folder):
+
+        # Ścieżka do folderu uploads
+        uploads_folder = os.path.join(os.path.dirname(__file__), "uploads")
+
+        if not os.path.exists(uploads_folder):
+            print(f"Folder {uploads_folder} nie istnieje, pomijam czyszczenie")
+            return jsonify({"message": "Folder uploads nie istnieje, brak elementów do usunięcia"}), 200
+
+        # Iteruj po wszystkich elementach w folderze uploads
+        failed_files = []
+        for item in os.listdir(uploads_folder):
+            item_path = os.path.join(uploads_folder, item)
             for attempt in range(5):
                 try:
-                    shutil.rmtree(tiktok_folder)
-                    print(f"Usunięto cały folder TikToka: {tiktok_folder}")
+                    if os.path.isfile(item_path):
+                        os.remove(item_path)
+                        print(f"Usunięto plik: {item_path}")
+                    elif os.path.isdir(item_path):
+                        shutil.rmtree(item_path)
+                        print(f"Usunięto folder: {item_path}")
                     break
                 except PermissionError as e:
-                    print(f"Próba {attempt + 1}/5: Błąd usuwania folderu {tiktok_folder}: {str(e)}")
-                    time.sleep(1)
+                    print(f"Próba {attempt + 1}/5: Błąd usuwania {item_path}: {str(e)}")
+                    time.sleep(1)  # Poczekaj przed kolejną próbą
                     if attempt == 4:
-                        terminate_ffmpeg_processes()
+                        terminate_ffmpeg_processes()  # Ponowna próba zamknięcia procesów
                         try:
-                            shutil.rmtree(tiktok_folder)
-                            print(f"Usunięto folder {tiktok_folder} po zamknięciu FFmpeg")
+                            if os.path.isfile(item_path):
+                                os.remove(item_path)
+                                print(f"Usunięto plik po ponownym zamknięciu FFmpeg: {item_path}")
+                            elif os.path.isdir(item_path):
+                                shutil.rmtree(item_path)
+                                print(f"Usunięto folder po ponownym zamknięciu FFmpeg: {item_path}")
                         except Exception as e:
-                            print(f"Ostateczny błąd usuwania folderu {tiktok_folder}: {str(e)}")
-                            failed_files.append(tiktok_folder)
+                            print(f"Ostateczny błąd usuwania {item_path}: {str(e)}")
+                            failed_files.append(item_path)
                 except Exception as e:
-                    print(f"Próba {attempt + 1}/5: Inny błąd przy usuwaniu folderu {tiktok_folder}: {str(e)}")
-                    failed_files.append(tiktok_folder)
+                    print(f"Próba {attempt + 1}/5: Inny błąd przy usuwaniu {item_path}: {str(e)}")
+                    failed_files.append(item_path)
                     break
-        else:
-            print(f"Folder {tiktok_folder} nie istnieje, pomijam czyszczenie")
 
         if failed_files:
             return jsonify({
-                "error": "Nie udało się usunąć folderu TikToka",
+                "error": "Nie udało się usunąć niektórych elementów",
                 "failed_files": failed_files
             }), 500
-        return jsonify({"message": f"Folder TikToka {tiktok_id} został usunięty!"})
+
+        return jsonify({"message": "Cała zawartość folderu uploads została usunięta!"}), 200
 
     except Exception as e:
-        print(f"Błąd podczas usuwania folderu dla TikToka {tiktok_id}: {str(e)}")
-        return jsonify({"error": f"Błąd podczas usuwania folderu: {str(e)}"}), 500
+        print(f"Błąd ogólny podczas czyszczenia folderu uploads: {str(e)}")
+        return jsonify({"error": f"Błąd ogólny: {str(e)}"}), 500
 
 @app.route("/slajtMusic/<path:filename>")
 def serve_slajt_music(filename):
