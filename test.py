@@ -252,7 +252,7 @@ def remove_black_bars_and_resize(input_path, final_output_path, temp_file):
             pass
         raise
 
-def split_text_to_lines(fragment, max_words_per_line=5):
+def split_text_to_lines(fragment, max_words_per_line=3):
     """Dzieli tekst na linie po max_words_per_line słów"""
     words = fragment.split()
     lines = []
@@ -260,7 +260,7 @@ def split_text_to_lines(fragment, max_words_per_line=5):
         lines.append(" ".join(words[i:i + max_words_per_line]))
     return lines
 
-def concatenate_videos_with_music(video_folder, audio_folder, output_folder, text="", font="Impact", font_size=60, font_color="#FFFF00"):
+def concatenate_videos_with_music(video_folder, audio_folder, output_folder, text="", font="Impact", font_size=60, font_color="#FFFFFF", stroke_color="black", stroke_width=2):
     """Skleja filmy z folderu z muzyką, synchronizując zmiany z bitami, i dodaje tekst"""
     try:
         print(f"Sklejanie filmów z folderu {video_folder} z muzyką z folderu {audio_folder}...")
@@ -385,13 +385,13 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
                     current_time += fragment_duration
                     continue
                 
-                # Sprawdź liczbę słów i podziel na linie po 5 słów
+                # Sprawdź liczbę słów i podziel na linie po 3 słów
                 word_count = len(fragment.split())
-                if word_count > 20:
-                    print(f"[WARNING] Fragment '{fragment}' zawiera {word_count} słów, więcej niż limit 20")
+                if word_count > 30:
+                    print(f"[WARNING] Fragment '{fragment}' zawiera {word_count} słów, więcej niż limit 30")
                 
                 # Podziel tekst na linie
-                lines = split_text_to_lines(fragment, max_words_per_line=5)
+                lines = split_text_to_lines(fragment, max_words_per_line=3)
                 print(f"Podzielono fragment na linie: {lines}")
                 
                 # Dla każdej linii stwórz osobny filtr drawtext
@@ -403,14 +403,11 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
                     # Stylizacja czcionki dla każdej linii
                     drawtext = (
                         f"drawtext=text='{escaped_line}':"
-                        f"font={font}:"
+                        f"fontfile=/usr/share/fonts/truetype/msttcorefonts/Impact.ttf:"  # Ścieżka do czcionki
                         f"fontsize={font_size}:"
                         f"fontcolor={font_color}:"
-                        f"shadowcolor=black:"
-                        f"shadowx=4:shadowy=4:"
-                        f"box=1:"
-                        f"boxcolor=black@0.8:"
-                        f"boxborderw=15:"
+                        f"borderw={stroke_width}:"
+                        f"bordercolor={stroke_color}:"
                         f"x=(w-text_w)/2:"
                         f"y={base_y + i * line_spacing}:"
                         f"enable='between(t,{current_time},{current_time + fragment_duration})'"
@@ -490,7 +487,9 @@ if __name__ == "__main__":
     parser.add_argument("--text", default="", help="Text to overlay, separated by '/'")
     parser.add_argument("--font", default="Impact", help="Font name (e.g., Impact, Luckiest Guy, Anton, Comic Neue)")
     parser.add_argument("--font-size", default="60", help="Font size in pixels")
-    parser.add_argument("--font-color", default="#FFFF00", help="Font color in hex (e.g., #FFFF00)")
+    parser.add_argument("--font-color", default="#FFFFFF", help="Font color in hex (e.g., #FFFFFF)")
+    parser.add_argument("--stroke-color", default="black", help="Stroke color (e.g., black, #000000)")
+    parser.add_argument("--stroke-width", default="2", help="Stroke width in pixels (e.g., 2)")
     args = parser.parse_args()
 
     input_folder = "videos"
@@ -553,5 +552,7 @@ if __name__ == "__main__":
         text=args.text,
         font=args.font,
         font_size=int(args.font_size),
-        font_color=args.font_color
+        font_color=args.font_color,
+        stroke_color=args.stroke_color,
+        stroke_width=int(args.stroke_width)
     )

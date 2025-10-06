@@ -17,12 +17,12 @@
         border: none; border-radius: 5px; padding: 8px 12px; cursor: pointer; margin: 2px;
     }
     td {
-    padding: 10px;
-    border-bottom: 1px solid #ddd;
-    max-width: 300px; /* Ograniczenie szerokości komórki */
-    white-space: nowrap; /* Zapobiega zawijaniu tekstu */
-    overflow: hidden; /* Ukrywa nadmiarowy tekst */
-    text-overflow: ellipsis; /* Dodaje wielokropek dla przyciętego tekstu */
+        padding: 10px;
+        border-bottom: 1px solid #ddd;
+        max-width: 300px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
     .add-music-btn, .add-video-btn { background: #9b59b6; color: white; }
     .add-music-btn:hover, .add-video-btn:hover { background: #8e44ad; }
@@ -125,12 +125,12 @@
     <h3>Filmy</h3>
     <div class="tiktok-videos" id="tiktok-videos"></div>
     <h3>Tekst na wideo (opcjonalne)</h3>
-    <textarea id="tiktok-text" placeholder="Wpisz tekst, oddziel fragmenty znakiem '/'. Np. Witaj/Świecie/! Maks. 20 słów na fragment." rows="4"></textarea>
+    <textarea id="tiktok-text" placeholder="Wpisz tekst, oddziel fragmenty znakiem '/'. Np. Witaj/Świecie/! Maks. 30 słów na fragment." rows="4"></textarea>
     <div style="margin-top: 10px;">
         <label for="font-select">Czcionka:</label>
         <select id="font-select">
             <option value="Impact" selected>Impact</option>
-             <option value="Luckiest Guy">Luckiest Guy</option>
+            <option value="Luckiest Guy">Luckiest Guy</option>
             <option value="Anton">Anton</option>
             <option value="Comic Neue Bold">Comic Neue Bold</option>
             <option value="Arial Black">Arial Black</option>
@@ -154,12 +154,30 @@
         </select>
         <label for="font-color-select">Kolor tekstu:</label>
         <select id="font-color-select">
-            <option value="#FFFF00" selected>Neonowy żółty</option>
+            <option value="#FFFFFF" selected>Biały</option>
+            <option value="#FFFF00">Neonowy żółty</option>
             <option value="#FF0000">Czerwony</option>
             <option value="#00FF00">Zielony</option>
             <option value="#0000FF">Niebieski</option>
             <option value="#FF69B4">Różowy</option>
+        </select>
+        <label for="stroke-color-select">Kolor obrysu:</label>
+        <select id="stroke-color-select">
+            <option value="black" selected>Czarny</option>
             <option value="#FFFFFF">Biały</option>
+            <option value="#FF0000">Czerwony</option>
+            <option value="#00FF00">Zielony</option>
+            <option value="#0000FF">Niebieski</option>
+            <option value="#FFFF00">Neonowy żółty</option>
+        </select>
+        <label for="stroke-width-select">Grubość obrysu:</label>
+        <select id="stroke-width-select">
+            <option value="0">0px</option>
+            <option value="1">1px</option>
+            <option value="2" selected>2px</option>
+            <option value="3">3px</option>
+            <option value="4">4px</option>
+            <option value="5">5px</option>
         </select>
     </div>
     <button class="generate-tiktok-btn" id="generate-tiktok-btn">🎬 Generuj TikToka</button>
@@ -172,8 +190,6 @@
     </div>
     <a id="download-link" href="/download" style="display:none; margin-top:10px; color:blue;">⬇ Pobierz gotowego TikToka</a>
 </div>
-
-
 
 <!-- Playlist główna -->
 <div class="playlist-section">
@@ -241,6 +257,8 @@ const tiktokTextInput = document.getElementById("tiktok-text");
 const fontSelect = document.getElementById("font-select");
 const fontSizeSelect = document.getElementById("font-size-select");
 const fontColorSelect = document.getElementById("font-color-select");
+const strokeColorSelect = document.getElementById("stroke-color-select");
+const strokeWidthSelect = document.getElementById("stroke-width-select");
 
 function validateTikTokText() {
     const text = tiktokTextInput.value.trim();
@@ -250,8 +268,8 @@ function validateTikTokText() {
     let warningMessage = "";
     fragments.forEach((fragment, index) => {
         const words = fragment.split(/\s+/).filter(word => word.length > 0);
-        if (words.length > 20) {
-            warningMessage += `Fragment ${index + 1} ma ${words.length} słów (maks. 20). Zostanie podzielony na linie po 5 słów.\n`;
+        if (words.length > 30) {
+            warningMessage += `Fragment ${index + 1} ma ${words.length} słów (maks. 30). Zostanie podzielony na linie po 3 słowa.\n`;
         }
     });
 
@@ -274,7 +292,9 @@ generateTikTokBtn.addEventListener("click", () => {
         text: tiktokTextInput.value.trim(),
         font: fontSelect.value,
         fontSize: fontSizeSelect.value,
-        fontColor: fontColorSelect.value
+        fontColor: fontColorSelect.value,
+        strokeColor: strokeColorSelect.value,
+        strokeWidth: strokeWidthSelect.value
     });
     evtSource = new EventSource(`/render?${queryParams.toString()}`);
     
@@ -475,6 +495,7 @@ function renderRow(track, container) {
     row.appendChild(action);
     container.appendChild(row);
 }
+
 function playTrack(id) {
     const track = playlist.find(t => t.id === id);
     if (!track) {
@@ -774,13 +795,12 @@ fileInput.onchange = async (e) => {
         if (response.ok) {
             const data = await response.json();
             console.log("Dodano utwór, ścieżka:", data.my_music_path);
-            const duration = data.duration || 0; // Odczyt długości z odpowiedzi serwera
+            const duration = data.duration || 0;
             if (duration > 60) {
                 alert(`Plik jest za długi (${Math.round(duration)}s). Maksymalna długość to 60 sekund.`);
                 fileInput.value = "";
                 fileInfo.textContent = "Nie wybrano pliku (za długi)";
                 try {
-                    // Usuń plik z serwera, jeśli jest za długi
                     await fetch("/remove_from_my_music", {
                         method: "POST",
                         headers: {
@@ -813,7 +833,7 @@ fileInput.onchange = async (e) => {
                 playCount: 0,
                 addedDate: new Date(),
                 my: true,
-                duration: duration  // Użyj długości z odpowiedzi serwera
+                duration: duration
             };
             playlist = playlist.filter(track => !track.my || track.src !== data.my_music_path);
             playlist.unshift(newTrack);
@@ -931,9 +951,8 @@ async function loadServerPlaylist() {
             return;
         }
         const files = await response.json();
-        console.log("Pliki z /slajtMusic:", files); // Debugowanie
+        console.log("Pliki z /slajtMusic:", files);
 
-        // Usuń tylko utwory z slajtMusic, zachowaj myMusic
         playlist = playlist.filter(track => track.my);
         files.forEach(file => {
             playlist.push({
@@ -977,9 +996,8 @@ async function loadMyMusic() {
             return;
         }
         const files = await response.json();
-        console.log("Pliki z /myMusic:", files); // Debugowanie
+        console.log("Pliki z /myMusic:", files);
 
-        // Usuń tylko istniejące utwory z myMusic
         playlist = playlist.filter(track => !track.my);
         files.forEach(file => {
             playlist.push({
@@ -1000,8 +1018,8 @@ async function loadMyMusic() {
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
-    await loadMyMusic(); // Najpierw ładuj myMusic
-    await loadServerPlaylist(); // Potem slajtMusic
+    await loadMyMusic();
+    await loadServerPlaylist();
     await loadServerVideoPlaylist();
 });
 </script>

@@ -59,6 +59,7 @@ def sanitize_filename(filename):
         save_path = os.path.join(folder, safe_name + ext.lower())
         counter += 1
     return safe_name + ext.lower()
+
 def sanitize_slajtMusic_files():
     """Zastępuje spacje i znaki specjalne w nazwach plików w folderze slajtMusic."""
     music_dir = os.path.join(os.getcwd(), "slajtMusic")
@@ -80,6 +81,7 @@ def sanitize_slajtMusic_files():
                     print(f"Zmieniono nazwę pliku: {filename} -> {safe_name}")
                 except Exception as e:
                     print(f"Błąd przy zmianie nazwy pliku {filename}: {str(e)}")
+
 def generate_thumbnail(video_path, thumbnail_path):
     """Generuje miniaturkę dla pliku wideo przy użyciu FFmpeg."""
     try:
@@ -283,8 +285,11 @@ def render_tiktok():
     global render_process
     # Pobierz parametry z żądania
     text = request.args.get("text", "")
-    font = request.args.get("font", "Arial")
-    font_size = request.args.get("fontSize", "48")
+    font = request.args.get("font", "Impact")
+    font_size = request.args.get("fontSize", "60")
+    font_color = request.args.get("fontColor", "#FFFFFF")
+    stroke_color = request.args.get("strokeColor", "black")
+    stroke_width = request.args.get("strokeWidth", "2")
 
     # Walidacja obecności plików
     video_files = [f for f in os.listdir(VIDEO_FOLDER) if f.lower().endswith((".mp4", ".avi", ".webm", ".mov"))]
@@ -302,7 +307,10 @@ def render_tiktok():
                 "python", "test.py",
                 "--text", text,
                 "--font", font,
-                "--font-size", font_size
+                "--font-size", font_size,
+                "--font-color", font_color,
+                "--stroke-color", stroke_color,
+                "--stroke-width", stroke_width
             ]
             print(f"Uruchamiam test.py z komendą: {' '.join(cmd)}")
             render_process = subprocess.Popen(
