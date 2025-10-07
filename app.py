@@ -311,6 +311,7 @@ def render_tiktok(tiktok_id):
     font_color = request.args.get("fontColor", "#FFFFFF")
     stroke_color = request.args.get("strokeColor", "black")
     stroke_width = request.args.get("strokeWidth", "2")
+    beats_per_change = request.args.get("beatsPerChange", "1")
 
     video_files = [f for f in os.listdir(folders['videos']) if f.lower().endswith((".mp4", ".avi", ".webm", ".mov"))]
     audio_files = [f for f in os.listdir(folders['music']) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
@@ -330,7 +331,8 @@ def render_tiktok(tiktok_id):
                 "--font-size", font_size,
                 "--font-color", font_color,
                 "--stroke-color", stroke_color,
-                "--stroke-width", stroke_width
+                "--stroke-width", stroke_width,
+                "--beats-per-change", beats_per_change
             ]
             print(f"Uruchamiam test.py dla TikToka {tiktok_id} z komendą: {' '.join(cmd)}")
             render_process = subprocess.Popen(

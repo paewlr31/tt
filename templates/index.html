@@ -179,6 +179,19 @@
             <option value="4">4px</option>
             <option value="5">5px</option>
         </select>
+        <label for="beats-per-change-select">Zmiana wideo co:</label>
+        <select id="beats-per-change-select">
+            <option value="1" selected>1 bit</option>
+            <option value="2">2 bity</option>
+            <option value="3">3 bity</option>
+            <option value="4">4 bity</option>
+            <option value="5">5 bitów</option>
+            <option value="6">6 bitów</option>
+            <option value="7">7 bitów</option>
+            <option value="8">8 bitów</option>
+            <option value="9">9 bitów</option>
+            <option value="10">10 bitów</option>
+        </select>
     </div>
     <button class="generate-tiktok-btn" id="generate-tiktok-btn" style="display: none;">🎬 Generuj TikToka</button>
     <button class="cancel-btn" id="cancel-tiktok-btn" style="display: none;">Anuluj generowanie</button>
@@ -260,6 +273,7 @@ const fontSizeSelect = document.getElementById("font-size-select");
 const fontColorSelect = document.getElementById("font-color-select");
 const strokeColorSelect = document.getElementById("stroke-color-select");
 const strokeWidthSelect = document.getElementById("stroke-width-select");
+const beatsPerChangeSelect = document.getElementById("beats-per-change-select");
 
 async function createNewTikTok() {
     try {
@@ -324,7 +338,8 @@ generateTikTokBtn.addEventListener("click", () => {
         fontSize: fontSizeSelect.value,
         fontColor: fontColorSelect.value,
         strokeColor: strokeColorSelect.value,
-        strokeWidth: strokeWidthSelect.value
+        strokeWidth: strokeWidthSelect.value,
+        beatsPerChange: beatsPerChangeSelect.value
     });
     evtSource = new EventSource(`/render/${tiktokId}?${queryParams.toString()}`);
     

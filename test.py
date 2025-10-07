@@ -265,7 +265,7 @@ def sanitize_filename(filename, directory):
         counter += 1
     return new_filename
 
-def concatenate_videos_with_music(video_folder, audio_folder, output_folder, text="", font="Impact", font_size=60, font_color="#FFFFFF", stroke_color="black", stroke_width=2):
+def concatenate_videos_with_music(video_folder, audio_folder, output_folder, text="", font="Impact", font_size=60, font_color="#FFFFFF", stroke_color="black", stroke_width=2, beats_per_change=1):
     """Skleja filmy z folderu z muzyką, synchronizując zmiany z bitami, i dodaje tekst"""
     try:
         print(f"Sklejanie filmów z folderu {video_folder} z muzyką z folderu {audio_folder}...")
@@ -302,14 +302,25 @@ def concatenate_videos_with_music(video_folder, audio_folder, output_folder, tex
         if beat_times[-1] < audio_duration:
             beat_times.append(audio_duration)
         
+        # Grupowanie bitów według beats_per_change
+        grouped_beat_times = []
+        for i in range(0, len(beat_times), beats_per_change):
+            if i == 0:
+                grouped_beat_times.append(beat_times[0])
+            else:
+                grouped_beat_times.append(beat_times[min(i, len(beat_times)-1)])
+        if grouped_beat_times[-1] < audio_duration:
+            grouped_beat_times.append(audio_duration)
+        print(f"Znaczniki bitów po grupowaniu (co {beats_per_change}): {grouped_beat_times}")
+        
         clips = []
         video_paths = [os.path.join(video_folder, f) for f in video_files]
         offsets = {path: 0.0 for path in video_paths}
         n = len(video_paths)
         
-        for i in range(len(beat_times) - 1):
-            start = beat_times[i]
-            end = beat_times[i + 1]
+        for i in range(len(grouped_beat_times) - 1):
+            start = grouped_beat_times[i]
+            end = grouped_beat_times[i + 1]
             duration = end - start
             src = video_paths[i % n]
             
@@ -487,6 +498,7 @@ if __name__ == "__main__":
     parser.add_argument("--font-color", default="#FFFFFF", help="Font color in hex (e.g., #FFFFFF)")
     parser.add_argument("--stroke-color", default="black", help="Stroke color (e.g., black, #000000)")
     parser.add_argument("--stroke-width", default="2", help="Stroke width in pixels (e.g., 2)")
+    parser.add_argument("--beats-per-change", default="1", help="Number of beats per video change (e.g., 1, 5, 10)")
     args = parser.parse_args()
 
     uploads_base_folder = os.path.join(os.path.dirname(__file__), "uploads")
@@ -553,5 +565,6 @@ if __name__ == "__main__":
         font_size=int(args.font_size),
         font_color=args.font_color,
         stroke_color=args.stroke_color,
-        stroke_width=int(args.stroke_width)
+        stroke_width=int(args.stroke_width),
+        beats_per_change=int(args.beats_per_change)
     )
